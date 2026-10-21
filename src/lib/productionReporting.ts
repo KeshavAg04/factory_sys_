@@ -4,6 +4,15 @@ import {
   isDemoRole,
   isVisibleForDemoMode,
 } from './permissions'
+import {
+  productionBagWeightKg,
+  productionTons,
+} from './productionWeight'
+
+export {
+  productionBagWeightKg,
+  productionTons,
+} from './productionWeight'
 
 export type ProductionEntry = {
   id: string | number
@@ -88,41 +97,6 @@ export function sumProductionQuantity(
       sum + productionQuantity(entry),
     0
   )
-}
-
-export function productionBagWeightKg(
-  bagType?: string | null
-) {
-  const type =
-    bagType?.toLowerCase() || ''
-
-  if (type.includes('1400')) return 1400
-  if (type.includes('1350')) return 1350
-  if (type.includes('1250')) return 1250
-  if (
-    type.includes('50kg') ||
-    type.includes('50 kg')
-  ) return 50
-
-  return null
-}
-
-export function productionTons(
-  entry: Pick<ProductionEntry, 'bag_type' | 'quantity'>
-) {
-  const bagWeightKg =
-    productionBagWeightKg(
-      entry.bag_type
-    )
-
-  if (bagWeightKg === null) {
-    return 0
-  }
-
-  return (
-    productionQuantity(entry) *
-    bagWeightKg
-  ) / 1000
 }
 
 export function sumProductionTons(
