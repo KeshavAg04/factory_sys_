@@ -24,7 +24,31 @@ formatMT,
 import {
 isVisibleForDemoMode,
 } from '@/lib/permissions'
+import { dateValue, monthBounds } from '@/lib/productionReporting'
 import RoleGuard from '@/components/RoleGuard'
+import ReportSortHeader from '@/components/ReportSortHeader'
+import { compareReportNames, sortReportSummary, useReportSummarySort } from '@/lib/reportSorting'
+
+const summaryColumns = [
+  ['name', 'Category'],
+  ['qty', 'Dispatch Qty (MT)'],
+  ['bags', 'Dispatch Bags'],
+  ['freight', 'Freight'],
+  ['vasuli', 'Vasuli'],
+] as const
+
+type DispatchSummaryRow = {
+  name: string
+  qty: number
+  bags: number
+  freight: number
+  vasuli: number
+}
+
+function isInPeriod(value: unknown, from: string, to: string) {
+  const date = dateValue(value)
+  return (!from || date >= from) && (!to || date <= to)
+}
 
 export default function DispatchReportsPage(){
 
@@ -38,6 +62,8 @@ useState<'detailed'|'summary'>(
 
 const [summaryBy,setSummaryBy]=
 useState('customer')
+
+const { sort, changeSort } = useReportSummarySort<Exclude<keyof DispatchSummaryRow, 'name'>>()
 
 const [search,setSearch]=
 useState('')
@@ -213,46 +239,28 @@ e=>e[key]
 )
 ]
 
-const filtered=
-useMemo(
-()=>entries.filter(e=>{
-    const entryDate =
-new Date(
-e.dispatch_date
+const { from, to } = period === 'custom'
+  ? { from: fromDate, to: toDate }
+  : monthBounds(period === 'month' ? 0 : -1)
+
+const periodEntries = useMemo(
+  () => entries.filter(entry => isInPeriod(entry.dispatch_date, from, to)),
+  [entries, from, to]
 )
+const customerNames = [...new Set(periodEntries.map(entry => entry.customer_name).filter(Boolean))]
+  .sort(compareReportNames)
+const transporterNames = [...new Set(periodEntries.map(entry => entry.transporter_name).filter(Boolean))]
+  .sort(compareReportNames)
 
-
-const now =
-new Date()
-
-if(period==='month'){
-
- if(
- entryDate.getMonth()!==now.getMonth() ||
- entryDate.getFullYear()!==now.getFullYear()
- ){
-  return false
- }
-
+if (customer && !customerNames.includes(customer)) {
+  setCustomer('')
 }
 
-if(period==='lastMonth'){
-
- const lastMonth =
- new Date()
-
- lastMonth.setMonth(
- now.getMonth()-1
- )
-
- if(
- entryDate.getMonth()!==lastMonth.getMonth() ||
- entryDate.getFullYear()!==lastMonth.getFullYear()
- ){
-  return false
- }
-
+if (transporter && !transporterNames.includes(transporter)) {
+  setTransporter('')
 }
+
+const filtered = useMemo(() => periodEntries.filter(e=>{
 
 if(
 search &&
@@ -324,110 +332,27 @@ if(
     )
     return false
 
-if(period==='custom'){
-
-    if(
-    fromDate &&
-    e.dispatch_date<fromDate
-    )
-    return false
-   
-    if(
-    toDate &&
-    e.dispatch_date>toDate
-    )
-    return false
-   
-   }
-
 return true
 
-}),
-[
-    entries,
-    search,
-    customer,
-    factory,
-    bagType,
-    bagName,
-    mesh,
-    transporter,
-    freightType,
-    loadingStatus,
-    fromDate,
-    toDate,
-    period
-    ]
-)
+}), [
+  periodEntries,
+  search,
+  customer,
+  factory,
+  bagType,
+  bagName,
+  mesh,
+  transporter,
+  freightType,
+  vehicle,
+  loadingStatus,
+])
 
 const filteredAdjustments =
-adjustments.filter(a=>{
-
-const adjustmentDate =
-new Date(
-a.adjustment_date
+adjustments.filter(adjustment =>
+  isInPeriod(adjustment.adjustment_date, from, to) &&
+  (!customer || adjustment.customer_name === customer)
 )
-
-const now =
-new Date()
-
-if(period === 'month'){
-
-if(
-adjustmentDate.getMonth() !== now.getMonth() ||
-adjustmentDate.getFullYear() !== now.getFullYear()
-){
-return false
-}
-
-}
-
-if(period === 'lastMonth'){
-
-const lastMonth =
-new Date()
-
-lastMonth.setMonth(
-now.getMonth() - 1
-)
-
-if(
-adjustmentDate.getMonth() !== lastMonth.getMonth() ||
-adjustmentDate.getFullYear() !== lastMonth.getFullYear()
-){
-return false
-}
-
-}
-
-if(
-customer &&
-a.customer_name !== customer
-){
-return false
-}
-
-if(period === 'custom'){
-
-if(
-fromDate &&
-a.adjustment_date < fromDate
-){
-return false
-}
-
-if(
-toDate &&
-a.adjustment_date > toDate
-){
-return false
-}
-
-}
-
-return true
-
-})
 
 const totalQty=
 filtered.reduce(
@@ -551,10 +476,10 @@ totalDebitNotes
 
 
 
-const summary=
+const summary = sortReportSummary(
 Object.values(
-filtered.reduce(
-(acc:any,e)=>{
+filtered.reduce<Record<string, DispatchSummaryRow>>(
+(acc,e)=>{
 
 let key=''
 
@@ -645,7 +570,9 @@ e.vasuli || 0
 
 return acc
 
-},{})
+},Object.create(null))
+),
+sort
 )
 
 const financialYearGroups =
@@ -858,9 +785,7 @@ Custom Range
     All Customers
     </option>
     
-    {values(
-    'customer_name'
-    ).map(
+    {customerNames.map(
     (v:any)=>(
     <option
     key={v}
@@ -995,9 +920,7 @@ className='border rounded-xl p-3'
 All Transporters
 </option>
 
-{values(
-'transporter_name'
-).map(
+{transporterNames.map(
 (v:any)=>(
 <option
 key={v}
@@ -1352,25 +1275,16 @@ Freight Type
     
     <tr className='text-left'>
     
-    <th className='p-4'>
-Category
-</th>
-
-<th className='p-4 text-right'>
-Dispatch Qty (MT)
-</th>
-
-<th className='p-4 text-right'>
-Dispatch Bags
-</th>
-
-<th className='p-4 text-right'>
-Freight
-</th>
-
-<th className='p-4 text-right'>
-Vasuli
-</th>
+    {summaryColumns.map(([column, label]) => (
+      <ReportSortHeader
+        key={column}
+        direction={sort.column === column ? sort.direction : undefined}
+        numeric={column !== 'name'}
+        onSort={() => changeSort(column)}
+      >
+        {label}
+      </ReportSortHeader>
+    ))}
     
     </tr>
     
@@ -1379,7 +1293,7 @@ Vasuli
     <tbody>
     
     {summary.map(
-    (r:any)=>
+    r=>
     
     <tr
     key={r.name}

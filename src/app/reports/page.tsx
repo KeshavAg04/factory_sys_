@@ -22,11 +22,28 @@ formatMT,
 } from '@/lib/formatters'
 import RoleGuard
 from '@/components/RoleGuard'
+import ReportSortHeader from '@/components/ReportSortHeader'
+import { compareReportNames, sortReportSummary, useReportSummarySort } from '@/lib/reportSorting'
+
+const summaryColumns = [
+  ['name', 'Category'],
+  ['qty', 'Bags'],
+  ['tons', 'Goods (MT)'],
+  ['amount', 'Amount'],
+] as const
+
+type ProductionSummaryRow = {
+  name: string
+  qty: number
+  tons: number
+  amount: number
+}
 
 export default function ReportsPage(){
 const [entries,setEntries]=useState<any[]>([])
 const [mode,setMode]=useState<'detailed'|'summary'>('detailed')
 const [summaryBy,setSummaryBy]=useState('bag_name')
+const { sort, changeSort } = useReportSummarySort<Exclude<keyof ProductionSummaryRow, 'name'>>()
 const [search,setSearch]=useState('')
 const [factory,setFactory]=useState('')
 const [machine,setMachine]=useState('')
@@ -100,7 +117,7 @@ data
 
 const values=(key:string)=>[...new Set(entries.map(e=>e[key]).filter(Boolean))]
 
-const filtered=useMemo(()=>{
+const periodEntries=useMemo(()=>{
  const bounds =
  period==='custom'
  ? {
@@ -112,13 +129,16 @@ const filtered=useMemo(()=>{
  : monthBounds(-1)
 
  return entries.filter(e=>{
+    const entryDate = dateValue(e.production_date)
+    return (!bounds.from || entryDate >= bounds.from) &&
+      (!bounds.to || entryDate <= bounds.to)
+   })
+},[entries,period,fromDate,toDate])
 
-    const entryDate =
-    dateValue(e.production_date)
+const labourNames = [...new Set(periodEntries.map(e=>e.labour_name).filter(Boolean))]
+  .sort(compareReportNames)
 
-    if(bounds.from && entryDate<bounds.from) return false
-    if(bounds.to && entryDate>bounds.to) return false
-   
+const filtered=useMemo(()=>periodEntries.filter(e=>{
     if(search && !JSON.stringify(e).toLowerCase().includes(search.toLowerCase())) return false
     if(factory && e.factory!==factory) return false
     if(machine && e.machine!==machine) return false
@@ -130,9 +150,8 @@ const filtered=useMemo(()=>{
    
     return true
    
-   })
-  },[
-    entries,
+   }),[
+    periodEntries,
     search,
     factory,
     machine,
@@ -140,10 +159,7 @@ const filtered=useMemo(()=>{
     shift,
     mesh,
     bagType,
-    bagName,
-    fromDate,
-    toDate,
-    period
+    bagName
    ])
 
 const totalQty=sumProductionQuantity(filtered)
@@ -169,7 +185,7 @@ key:string
 return expandedFinancialYears[key] ?? true
 }
 
-const summary=Object.values(filtered.reduce((acc:any,e)=>{
+const summary = sortReportSummary(Object.values(filtered.reduce<Record<string, ProductionSummaryRow>>((acc,e)=>{
  let key=''
  switch(summaryBy){
  case 'bag_type': key=e.bag_type; break
@@ -187,7 +203,7 @@ const summary=Object.values(filtered.reduce((acc:any,e)=>{
  acc[key].tons+=productionTons(e)
  acc[key].amount+=Number(e.amount||0)
  return acc
-},{}))
+},Object.create(null))), sort)
 
 function exportExcel(
     data:any[],
@@ -372,7 +388,7 @@ allowedRoles={[
 <div className='bg-white rounded-3xl p-4 md:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3'>
 <input placeholder='Search' value={search} onChange={e=>setSearch(e.target.value)} className='border rounded-xl p-3'/>
 <input list='labours' placeholder='Labour' value={labour} onChange={e=>setLabour(e.target.value)} className='border rounded-xl p-3'/>
-<datalist id='labours'>{values('labour_name').map((v:any)=><option key={v} value={v}/> )}</datalist>
+<datalist id='labours'>{labourNames.map(name=><option key={name} value={name}/>)}</datalist>
 <select
 value={
 userFactory ||
@@ -417,7 +433,36 @@ Factory
 <button onClick={()=>exportExcel(mode==='detailed'?filtered:summary,mode)} className='bg-slate-900 text-white px-5 py-3 rounded-xl'>Export Excel</button>
 </div>
 
-{mode==='summary' && <div className='bg-white rounded-3xl p-4 md:p-6 overflow-x-auto'><table className='min-w-[900px] w-full text-sm'><thead className='bg-slate-100'><tr className='text-left'><th className='p-4'>Category</th><th className='p-4 text-right'>Bags</th><th className='p-4 text-right'>Goods (MT)</th><th className='p-4 text-right'>Amount</th></tr></thead><tbody>{summary.map((r:any)=><tr key={r.name} className='border-b'><td className='p-4'>{r.name}</td><td className='p-4 text-right'>{formatBags(r.qty)}</td><td className='p-4 text-right'>{formatMT(r.tons)}</td><td className='p-4 text-right'>{formatCurrency(r.amount)}</td></tr>)}</tbody></table></div>}
+{mode === 'summary' && (
+  <div className='bg-white rounded-3xl p-4 md:p-6 overflow-x-auto'>
+    <table className='min-w-[900px] w-full text-sm'>
+      <thead className='bg-slate-100'>
+        <tr>
+          {summaryColumns.map(([column, label]) => (
+            <ReportSortHeader
+              key={column}
+              direction={sort.column === column ? sort.direction : undefined}
+              numeric={column !== 'name'}
+              onSort={() => changeSort(column)}
+            >
+              {label}
+            </ReportSortHeader>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {summary.map(row => (
+          <tr key={row.name} className='border-b'>
+            <td className='p-4'>{row.name}</td>
+            <td className='p-4 text-right'>{formatBags(row.qty)}</td>
+            <td className='p-4 text-right'>{formatMT(row.tons)}</td>
+            <td className='p-4 text-right'>{formatCurrency(row.amount)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+)}
 
 {mode==='detailed' && <div className='bg-white rounded-3xl overflow-x-auto'><table className='min-w-[1200px] w-full text-sm'><thead className='bg-slate-100'><tr className='text-left'><th className='p-4'>Date</th><th className='p-4'>Factory</th><th className='p-4'>Machine</th><th className='p-4'>Labour</th><th className='p-4'>Shift</th><th className='p-4'>Mesh</th><th className='p-4'>Bag Name</th><th className='p-4 text-right'>Bags</th><th className='p-4 text-right'>Goods (MT)</th><th className='p-4 text-right'>Rate</th><th className='p-4 text-right'>Amount</th></tr></thead><tbody>{financialYearGroups.map((fy:any)=>{const expanded=isFinancialYearExpanded(fy.key);return <Fragment key={fy.key}><tr className='bg-slate-200'><td colSpan={11} className='p-4'><button onClick={()=>setExpandedFinancialYears(prev=>({...prev,[fy.key]:!expanded}))} className='font-bold text-slate-900'>{expanded?'v':'>'} {fy.label}</button></td></tr>{expanded && fy.months.map((month:any)=><Fragment key={month.key}><tr className='bg-slate-50'><td colSpan={11} className='p-4 font-semibold text-slate-700'>{month.label}</td></tr>{month.items.map((e:any)=><tr key={e.id} className='border-b'><td className='p-4'>{formatDateDisplay(e.production_date)}</td><td className='p-4'>{e.factory}</td><td className='p-4'>{e.machine}</td><td className='p-4'>{e.labour_name}</td><td className='p-4'>{e.shift}</td><td className='p-4'>{e.mesh}</td><td className='p-4'>{e.bag_name}</td><td className='p-4 text-right'>{formatBags(e.quantity)}</td><td className='p-4 text-right'>{formatMT(productionTons(e))}</td><td className='p-4 text-right'>{formatCurrency(e.rate)}</td><td className='p-4 text-right'>{formatCurrency(e.amount)}</td></tr>)}</Fragment>)}</Fragment>})}</tbody></table></div>}
 </RoleGuard>
