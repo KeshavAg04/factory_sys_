@@ -12,6 +12,8 @@ import {
 type BagName = {
   id:string
   bag_name:string
+  factory?:string | null
+  available_for_production?:boolean
 }
 
 export default function BagNameMasterPage(){
@@ -60,7 +62,7 @@ export default function BagNameMasterPage(){
 
     setItems(
       (data || [])
-      .filter((item:any)=>
+      .filter((item:BagName)=>
         isVisibleForDemoMode(
           item,
           role
@@ -171,6 +173,25 @@ export default function BagNameMasterPage(){
 
     loadData()
 
+  }
+
+  async function setProductionAvailability(id: string, available: boolean) {
+    const { data, error } = await supabase
+      .from('bag_name_master')
+      .update({ available_for_production: available })
+      .eq('id', id)
+      .select('id')
+      .maybeSingle()
+
+    if (error || !data) {
+      toast.error('Could not update Production Entry visibility')
+      return
+    }
+
+    setItems(current => current.map(item =>
+      item.id === id ? { ...item, available_for_production: available } : item
+    ))
+    toast.success(available ? 'Bag shown in Production Entry' : 'Bag hidden from Production Entry')
   }
 
   async function deleteBag(
@@ -311,6 +332,7 @@ export default function BagNameMasterPage(){
                     setEditingId={setEditingId}
                     updateBag={updateBag}
                     deleteBag={deleteBag}
+                    setProductionAvailability={setProductionAvailability}
                   />
 
                 ))}
@@ -331,13 +353,23 @@ export default function BagNameMasterPage(){
 
 }
 
+type BagRowProps = {
+  item: BagName
+  editingId: string | null
+  setEditingId: (id: string) => void
+  updateBag: (id: string, bagName: string) => Promise<void>
+  deleteBag: (id: string) => Promise<void>
+  setProductionAvailability: (id: string, available: boolean) => Promise<void>
+}
+
 function BagRow({
   item,
   editingId,
   setEditingId,
   updateBag,
-  deleteBag
-}:any){
+  deleteBag,
+  setProductionAvailability,
+}:BagRowProps){
 
   const [bagName,setBagName] =
     useState(
@@ -346,6 +378,18 @@ function BagRow({
 
   const isEditing =
     editingId === item.id
+
+  const [savingVisibility, setSavingVisibility] = useState(false)
+  const hiddenFromProduction = item.available_for_production === false
+
+  async function toggleProductionAvailability() {
+    setSavingVisibility(true)
+    try {
+      await setProductionAvailability(item.id, hiddenFromProduction)
+    } finally {
+      setSavingVisibility(false)
+    }
+  }
 
   return (
 
@@ -368,7 +412,12 @@ function BagRow({
 
         ) : (
 
-          item.bag_name
+          <>
+            {item.bag_name}
+            {hiddenFromProduction && (
+              <span className="ml-2 text-sm text-slate-500">Hidden from Production Entry</span>
+            )}
+          </>
 
         )}
 
@@ -415,6 +464,17 @@ function BagRow({
             Edit
           </button>
 
+        )}
+
+        {typeof item.available_for_production === 'boolean' && (
+          <button
+            type="button"
+            onClick={toggleProductionAvailability}
+            disabled={savingVisibility}
+            className="mr-2 rounded-xl border border-slate-300 px-3 py-2 text-slate-800 disabled:opacity-50"
+          >
+            {hiddenFromProduction ? 'Show in Production Entry' : 'Hide from Production Entry'}
+          </button>
         )}
 
         <button

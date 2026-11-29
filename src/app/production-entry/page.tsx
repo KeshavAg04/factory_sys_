@@ -11,12 +11,26 @@ import {
   findProductionRate,
   getProductionRate,
 } from '@/lib/productionRate'
+import { productionBagWeightKg } from '@/lib/productionWeight'
 import {
   isVisibleForDemoMode,
 } from '@/lib/permissions'
 
 import RoleGuard
 from '@/components/RoleGuard'
+
+type BagName = {
+  id: string | number
+  bag_name: string
+  bag_weight_kg?: number | null
+  available_for_production?: boolean
+  factory?: string | null
+}
+
+function isAvailableForProduction(bag: BagName, bagType: string) {
+  return bag.available_for_production !== false &&
+    (bag.bag_weight_kg == null || bag.bag_weight_kg === productionBagWeightKg(bagType))
+}
 
 export default function ProductionEntryPage() {
 
@@ -66,7 +80,7 @@ export default function ProductionEntryPage() {
     useState<any[]>([])
 
   const [bagNames, setBagNames] =
-    useState<any[]>([])
+    useState<BagName[]>([])
 
   const [rates, setRates] =
     useState<any[]>([])
@@ -78,6 +92,7 @@ export default function ProductionEntryPage() {
     useState('')
 
   const formRef = useRef<HTMLFormElement>(null)
+  const availableBagNames = bagNames.filter(bag => isAvailableForProduction(bag, bagType))
 
   useEffect(() => {
 
@@ -255,7 +270,7 @@ setFactory(factory)
 
     setBagNames(
       (bagNameRes.data || [])
-      .filter((item:any)=>
+      .filter((item:BagName)=>
         isVisibleForDemoMode(
           item,
           role
@@ -347,6 +362,11 @@ setFactory(factory)
         'Please fill all fields'
       )
 
+      return
+    }
+
+    if (!availableBagNames.some(bag => bag.bag_name === bagName)) {
+      alert('Select a bag name available for this bag type')
       return
     }
 
@@ -644,11 +664,16 @@ disabled:bg-slate-100
 
             <select
               value={bagType}
-              onChange={(e) =>
-                setBagType(
-                  e.target.value
+              onChange={(e) => {
+                const nextBagType = e.target.value
+                setBagType(nextBagType)
+                const selectionStillAvailable = bagNames.some(
+                  bag => bag.bag_name === bagName && isAvailableForProduction(bag, nextBagType)
                 )
-              }
+                if (bagName && !selectionStillAvailable) {
+                  setBagName('')
+                }
+              }}
               className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
               >
 
@@ -685,7 +710,7 @@ disabled:bg-slate-100
                 Select Bag Name
               </option>
 
-              {bagNames.map(
+              {availableBagNames.map(
                 (item) => (
 
                   <option

@@ -38,7 +38,7 @@ const summaryColumns = [
 ] as const
 
 type DispatchSummaryRow = {
-  name: string
+  name: string | null | undefined
   qty: number
   bags: number
   freight: number
@@ -249,7 +249,7 @@ const periodEntries = useMemo(
 )
 const customerNames = [...new Set(periodEntries.map(entry => entry.customer_name).filter(Boolean))]
   .sort(compareReportNames)
-const transporterNames = [...new Set(periodEntries.map(entry => entry.transporter_name).filter(Boolean))]
+const transporterNames = [...new Set(periodEntries.map(entry => entry.transporter_name).filter(name => name?.trim()))]
   .sort(compareReportNames)
 
 if (customer && !customerNames.includes(customer)) {
@@ -476,104 +476,48 @@ totalDebitNotes
 
 
 
-const summary = sortReportSummary(
-Object.values(
-filtered.reduce<Record<string, DispatchSummaryRow>>(
-(acc,e)=>{
+const summaryGroups = new Map<string | null, DispatchSummaryRow>()
 
-let key=''
+for (const entry of filtered) {
+  let name: DispatchSummaryRow['name']
 
-switch(summaryBy){
+  switch (summaryBy) {
+    case 'factory': name = entry.factory; break
+    case 'bag_type': name = entry.bag_type; break
+    case 'bag_name': name = entry.bag_name; break
+    case 'mesh': name = entry.mesh; break
+    case 'vehicle': name = entry.vehicle_no; break
+    case 'transporter': name = entry.transporter_name; break
+    case 'freight_type': name = entry.freight_type; break
+    default: name = entry.customer_name
+  }
 
-    case 'factory':
-    
-    key=e.factory
-    
-    break
-    
-    case 'bag_type':
-    
-    key=e.bag_type
-    
-    break
-    
-    case 'bag_name':
-    
-    key=e.bag_name
-    
-    break
-    
-    case 'mesh':
-    
-    key=e.mesh
-    
-    break
-    
-    case 'vehicle':
-    
-    key=e.vehicle_no
-    
-    break
-    
-    case 'transporter':
-    
-    key=e.transporter_name
-    
-    break
-    
-    case 'freight_type':
-    
-    key=e.freight_type
-    
-    break
-    
-    default:
-    
-    key=e.customer_name
-    
-    }
+  const key = summaryBy === 'transporter' && !name?.trim() ? null : String(name)
+  let row = summaryGroups.get(key)
 
-if(
-!acc[key]
-){
+  if (!row) {
+    row = { name: key === null ? 'No transporter recorded' : name, qty: 0, bags: 0, freight: 0, vasuli: 0 }
+    summaryGroups.set(key, row)
+  }
 
-    acc[key]={
-        name:key,
-        qty:0,
-        bags:0,
-        freight:0,
-        vasuli:0
-        }
-
+  row.qty += Number(entry.quantity || 0)
+  row.bags += Number(entry.dispatch_bags || 0)
+  row.freight += Number(entry.total_freight || 0)
+  row.vasuli += Number(entry.vasuli || 0)
 }
 
-acc[key].qty+=
-Number(
-e.quantity||0
-)
+const missingTransporter = summaryGroups.get(null)
+const placeMissingTransporterLast = sort.column === 'name' && missingTransporter
 
-acc[key].bags+=
-Number(
-e.dispatch_bags || 0
-)
+if (placeMissingTransporterLast) {
+  summaryGroups.delete(null)
+}
 
+const summary = sortReportSummary([...summaryGroups.values()], sort)
 
-acc[key].freight+=
-Number(
-e.total_freight || 0
-)
-
-acc[key].vasuli+=
-Number(
-e.vasuli || 0
-)
-
-return acc
-
-},Object.create(null))
-),
-sort
-)
+if (placeMissingTransporterLast) {
+  summary.push(missingTransporter)
+}
 
 const financialYearGroups =
 useMemo(
@@ -1296,7 +1240,7 @@ Freight Type
     r=>
     
     <tr
-    key={r.name}
+    key={r === missingTransporter ? 'missing-transporter' : `group:${r.name}`}
     className='border-b'
     >
     
