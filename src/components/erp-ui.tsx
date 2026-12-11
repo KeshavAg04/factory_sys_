@@ -188,12 +188,13 @@ export function EmptyState({
 
 export type TotalsStatus = 'loading' | 'ready' | 'unavailable'
 
-export function MetricStrip({ items, label = 'Report totals', status = 'ready' }: {
+export function MetricStrip({ items, label = 'Report totals', status = 'ready', className }: {
   items: { label: string; value: ReactNode; support?: ReactNode }[]
   label?: string
   status?: TotalsStatus
+  className?: string
 }) {
-  return <dl className="erp-metric-strip" aria-label={status === 'loading' ? `${label} loading` : label} aria-busy={status === 'loading' || undefined}>
+  return <dl className={className ? `erp-metric-strip ${className}` : 'erp-metric-strip'} aria-label={status === 'loading' ? `${label} loading` : label} aria-busy={status === 'loading' || undefined}>
     {items.map(item => <div key={item.label}>
       <dt>{item.label}</dt><dd className="erp-numeral">{status === 'ready' ? item.value : status === 'loading'
         ? <><span className="erp-metric-placeholder" aria-hidden="true" /><span className="sr-only">Loading</span></> : '—'}</dd>

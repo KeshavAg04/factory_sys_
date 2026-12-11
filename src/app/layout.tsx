@@ -1,13 +1,14 @@
 'use client'
 
 import './globals.css'
+import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Toaster } from 'react-hot-toast'
 import {
   Boxes, ChevronDown, ChevronRight, ClipboardList, Factory, LayoutDashboard,
-  LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, ReceiptText, Truck, X,
+  LogOut, Menu, PanelLeftClose, PanelLeftOpen, ReceiptText, Truck, X,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { canAccessDispatch, canAccessProduction, isDemoRole } from '@/lib/permissions'
@@ -75,7 +76,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (process.env.NODE_ENV === 'production' && 'serviceWorker' in navigator) {
-      void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(error => {
+      void navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(error => {
         console.warn('KM Factory service worker could not register', error)
       })
     }
@@ -156,6 +157,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <title>KM Factory</title>
         <meta name="description" content="Production Management System" />
         <link rel="manifest" href="/manifest.json" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
         <meta name="theme-color" content="#0f2347" />
       </head>
       <body>
@@ -166,7 +168,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               {drawer && <button className="app-drawer-scrim" aria-label="Close navigation" onClick={closeDrawer} />}
               <aside id="app-navigation" ref={sidebarRef} className={`app-sidebar ${drawer ? 'app-sidebar-open' : ''}`}>
                 <Link href="/" onClick={closeDrawer} className="app-brand" aria-label="KM Factory dashboard">
-                  <span className="app-brand-icon"><Package size={24} aria-hidden="true" /></span>
+                  <Image className="app-brand-icon" src="/keshav-minerals-emblem.png" alt="" width={40} height={40} unoptimized />
                   <span className="app-nav-text"><strong>KM Factory</strong><small>Manufacturing ERP</small></span>
                 </Link>
                 <button className="app-drawer-close" aria-label="Close navigation" onClick={closeDrawer}><X size={21} /></button>
@@ -227,6 +229,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <header className="app-topbar">
                 <button className="app-menu-button" aria-label="Open navigation" aria-controls="app-navigation" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={23} /></button>
                 <div className="app-breadcrumb">
+                  <Image className="app-mobile-brand" src="/keshav-minerals-emblem.png" alt="" width={24} height={24} unoptimized />
                   {activeGroup && <><span>{activeGroup.title}</span><ChevronRight size={15} aria-hidden="true" /></>}
                   <strong>{activePage}</strong>
                 </div>

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 
 import { supabase } from '@/lib/supabase'
@@ -53,9 +54,7 @@ export default function LoginPage() {
 
         <div className="mb-8">
 
-          <div className="erp-brand-mark mb-5">
-            KM
-          </div>
+          <Image className="erp-brand-mark mb-5" src="/keshav-minerals-emblem.png" alt="Keshav Minerals" width={40} height={40} unoptimized />
 
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400 mb-2">
             Manufacturing ERP

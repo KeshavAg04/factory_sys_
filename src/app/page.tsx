@@ -340,7 +340,10 @@ function DashboardOverview({ data, factory, range, previous, scope, anchor, retr
           support={<PercentageComparison current={dispatchReady ? currentDispatch.mt : undefined} previous={priorDispatch.mt} label={previous?.label} />}
           secondary={[
             { label: 'Bags dispatched', value: dispatchReady ? formatBags(currentDispatch.bags) : '—', support: previous && <PercentageComparison current={dispatchReady ? currentDispatch.bags : undefined} previous={priorDispatch.bags} label={previous.label} /> },
-            ...(showDispatch ? [{ label: 'Net sales', value: netSalesReady ? formatCurrency(currentDispatch.amount - credits + debits) : '—' }] : []),
+            ...(showDispatch ? [
+              { label: 'Gross sales', value: dispatchReady ? formatCurrency(currentDispatch.amount) : '—' },
+              { label: 'Net sales', value: netSalesReady ? formatCurrency(currentDispatch.amount - credits + debits) : '—' },
+            ] : []),
           ]} />}
       </div>
 

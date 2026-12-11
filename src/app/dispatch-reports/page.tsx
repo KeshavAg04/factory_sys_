@@ -548,10 +548,11 @@ return (
     onFrom={value => { setFromDate(value); setPeriod('custom') }}
     onTo={value => { setToDate(value); setPeriod('custom') }} />
 </ReportFilters>
-<MetricStrip status={loadError || invalidRange ? 'unavailable' : loaded ? 'ready' : 'loading'} items={[
+<MetricStrip className="erp-dispatch-report-totals" status={loadError || invalidRange ? 'unavailable' : loaded ? 'ready' : 'loading'} items={[
   { label: "Dispatch quantity", value: formatMT(totalQty) },
   { label: "Dispatch bags", value: formatBags(totalDispatchBags) },
   { label: "Dispatch entries", value: formatBags(totalEntries) },
+  { label: "Gross sales", value: formatCurrency(totalSales) },
   { label: "Net sales", value: loadError || adjustmentsError ? "—" : formatCurrency(netSales) },
 ]} />
 <details className="erp-breakdown"><summary>Freight, Loading and Sales Breakdown</summary>
