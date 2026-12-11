@@ -330,21 +330,10 @@ function DashboardOverview({ data, factory, range, previous, scope, anchor, retr
       <div className="erp-business-grid" data-view={view}>
         {view !== 'Dispatch' && <BusinessSummary title="Goods produced"
           value={headlineQuantity(currentProduction.mt, productionReady)}
-          support={<PercentageComparison current={productionReady ? currentProduction.mt : undefined} previous={priorProduction.mt} label={previous?.label} />}
-          secondary={[
-            { label: 'Bags produced', value: productionReady ? formatBags(currentProduction.bags) : '—', support: previous && <PercentageComparison current={productionReady ? currentProduction.bags : undefined} previous={priorProduction.bags} label={previous.label} /> },
-            ...(showProduction ? [{ label: 'Production amount', value: productionReady ? formatCurrency(currentProduction.amount) : '—' }] : []),
-          ]} />}
+          support={<PercentageComparison current={productionReady ? currentProduction.mt : undefined} previous={priorProduction.mt} label={previous?.label} />} />}
         {view !== 'Production' && <BusinessSummary title="Goods dispatched" dispatch
           value={headlineQuantity(currentDispatch.mt, dispatchReady)}
-          support={<PercentageComparison current={dispatchReady ? currentDispatch.mt : undefined} previous={priorDispatch.mt} label={previous?.label} />}
-          secondary={[
-            { label: 'Bags dispatched', value: dispatchReady ? formatBags(currentDispatch.bags) : '—', support: previous && <PercentageComparison current={dispatchReady ? currentDispatch.bags : undefined} previous={priorDispatch.bags} label={previous.label} /> },
-            ...(showDispatch ? [
-              { label: 'Gross sales', value: dispatchReady ? formatCurrency(currentDispatch.amount) : '—' },
-              { label: 'Net sales', value: netSalesReady ? formatCurrency(currentDispatch.amount - credits + debits) : '—' },
-            ] : []),
-          ]} />}
+          support={<PercentageComparison current={dispatchReady ? currentDispatch.mt : undefined} previous={priorDispatch.mt} label={previous?.label} />} />}
       </div>
 
       {view === 'Overview' && <>

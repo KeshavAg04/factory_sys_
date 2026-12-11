@@ -203,9 +203,8 @@ export function MetricStrip({ items, label = 'Report totals', status = 'ready', 
   </dl>
 }
 
-export function BusinessSummary({ title, value, support, secondary, dispatch = false }: {
+export function BusinessSummary({ title, value, support, dispatch = false }: {
   title: string; value: ReactNode; support?: ReactNode
-  secondary: { label: string; value: ReactNode; support?: ReactNode }[]
   dispatch?: boolean
 }) {
   return <section className="erp-business-summary" data-dispatch={dispatch}>
@@ -214,6 +213,5 @@ export function BusinessSummary({ title, value, support, secondary, dispatch = f
       <p className="erp-numeral">{value}</p>
       {support}
     </div>
-    <MetricStrip items={secondary} label={`${title} supporting totals`} />
   </section>
 }

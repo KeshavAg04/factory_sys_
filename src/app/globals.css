@@ -760,19 +760,6 @@ td,
 .erp-business-summary[data-dispatch="true"] { border-top-color: #0d9488; }
 .erp-business-lead h2 { color: var(--erp-muted); font-size: .95rem; font-weight: 650; }
 .erp-business-lead > p { font-size: clamp(1.55rem, 2.45vw, 2.25rem); line-height: 1.2; margin: 5px 0 4px; }
-.erp-business-summary .erp-metric-strip { border: 0; border-top: 1px solid var(--erp-border); border-radius: 0; margin-top: 12px; padding: 0; }
-.erp-business-summary .erp-metric-strip > div { min-width: max-content; padding: 9px 12px 0 0; border: 0; }
-.erp-business-summary .erp-metric-strip dd.erp-numeral { font-size: 1.04rem; }
-.erp-business-summary[data-dispatch="true"] .erp-metric-strip { container: dispatch-summary / inline-size; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.erp-business-summary[data-dispatch="true"] .erp-metric-strip > div { grid-column: span 3; min-width: 0; }
-.erp-business-summary[data-dispatch="true"] .erp-metric-strip > div:first-child { grid-column: 1 / -1; }
-.erp-business-summary[data-dispatch="true"] .erp-metric-strip dd.erp-numeral { font-size: clamp(.8rem, 9.5cqi, 1.04rem); white-space: nowrap; overflow-wrap: normal; }
-@container dispatch-summary (max-width: 18rem) {
-  .erp-business-summary[data-dispatch="true"] .erp-metric-strip > div { grid-column: 1 / -1; }
-}
-@container dispatch-summary (min-width: 27rem) {
-  .erp-business-summary[data-dispatch="true"] .erp-metric-strip > div:nth-child(n) { grid-column: span 2; }
-}
 .erp-comparison { color: #52627a; font-size: .77rem; }
 .erp-comparison-value { display: inline-flex; align-items: center; gap: .15rem; vertical-align: middle; font-weight: 600; white-space: nowrap; }
 .erp-comparison-value[data-direction="increase"] { color: #15803d; }
@@ -876,7 +863,6 @@ p.dashboard-month-status { margin-top: 4px; }
   .erp-dashboard-tabs button { min-height: 44px; }
   .erp-business-grid[data-view="Overview"] .erp-business-summary { min-inline-size: 0; padding: 14px; }
   .erp-business-grid[data-view="Overview"] .erp-business-lead p { margin-top: 4px; }
-  .erp-business-grid[data-view="Overview"] .erp-business-summary .erp-metric-strip > div { min-inline-size: 0; padding-inline-end: 0; }
   .erp-business-grid[data-view="Overview"] .erp-numeral { white-space: normal; overflow-wrap: anywhere; }
   .erp-business-grid[data-view="Overview"] .dashboard-headline-unit { font-size: .8em; }
   .erp-business-grid[data-view="Overview"] .erp-comparison { display: block; }
