@@ -1,4 +1,8 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+import { ReportReadFailure } from '@/components/report-controls'
+
+import { FormField, PageHeader } from '@/components/erp-ui'
 
 import {
 useEffect,
@@ -48,6 +52,7 @@ useState(false)
 
 const currentDate =
 new Date()
+const [sources, setSources] = useState<'loading' | 'ready' | 'unavailable'>('loading')
 
 const [month,setMonth] =
 useState(
@@ -89,12 +94,12 @@ setFactory(value)
 async function loadFactories(){
 
 const {data} =
-await supabase
+await readComplete(() => supabase
 .from('factory_master')
-.select('factory_name')
+.select("factory_name", { count: 'exact' })
 .order(
 'factory_name'
-)
+), row => row.factory_name)
 
 setFactories(
 data || []
@@ -102,62 +107,26 @@ data || []
 
 }
 
-async function loadData(){
-
-const bagNameRes =
-await supabase
-.from('bag_name_master')
-.select('*')
-
-const openingRes =
-await supabase
-.from('opening_stock')
-.select('*')
-
-const inwardRes =
-await supabase
-.from('empty_bag_inward')
-.select('*')
-
-const transferRes =
-await supabase
-.from('factory_transfers')
-.select('*')
-
-const productionRes =
-await supabase
-.from('production_entries')
-.select('*')
-
-const dispatchRes =
-await supabase
-.from('dispatch_entries')
-.select('*')
-
-setBagNames(
-bagNameRes.data || []
-)
-
-setOpeningStock(
-openingRes.data || []
-)
-
-setInwardEntries(
-inwardRes.data || []
-)
-
-setTransfers(
-transferRes.data || []
-)
-
-setProductionEntries(
-productionRes.data || []
-)
-
-setDispatchEntries(
-dispatchRes.data || []
-)
-
+async function loadData() {
+  const [names, opening, inward, transfers, production, dispatch] = await Promise.all([
+    readComplete(() => supabase.from('bag_name_master').select('id,bag_name', { count: 'exact' }).order('id'), row => row.id),
+    readComplete(() => supabase.from('opening_stock').select('id,bag_name,factory,opening_quantity', { count: 'exact' }).order('id'), row => row.id),
+    readComplete(() => supabase.from('empty_bag_inward').select('*', { count: 'exact' }).order('id'), row => row.id),
+    readComplete(() => supabase.from('factory_transfers').select('id,bag_name,from_factory,to_factory,quantity', { count: 'exact' }).order('id'), row => row.id),
+    readComplete(() => supabase.from('production_entries').select('id,bag_name,factory,quantity', { count: 'exact' }).order('id'), row => row.id),
+    readComplete(() => supabase.from('dispatch_entries').select('id,bag_name,factory,quantity', { count: 'exact' }).order('id'), row => row.id),
+  ])
+  if ([names, opening, inward, transfers, production, dispatch].some(result => result.error)) {
+    setSources('unavailable')
+    return
+  }
+  setBagNames(names.data ?? [])
+  setOpeningStock(opening.data ?? [])
+  setInwardEntries(inward.data ?? [])
+  setTransfers(transfers.data ?? [])
+  setProductionEntries(production.data ?? [])
+  setDispatchEntries(dispatch.data ?? [])
+  setSources('ready')
 }
 const closingData =
 useMemo(()=>{
@@ -338,7 +307,7 @@ factory
 
 async function generateClosing(){
 
-    if(saving){
+    if(saving || sources !== 'ready'){
     return
     }
     
@@ -455,23 +424,16 @@ return (
     
     <div className="max-w-7xl mx-auto">
     
-    <div className="mb-6">
-    
-    <p className="text-slate-500 text-sm">
-    Inventory Management
-    </p>
-    
-    <h1 className="text-4xl font-bold text-slate-900 mt-2">
-    Inventory Closing
-    </h1>
-    
-    </div>
+    <PageHeader eyebrow="Inventory" title="Inventory Closing" description="Review and save period-end stock balances." />
+    {sources === 'loading' && <p className="erp-results-loading" role="status">Loading inventory sources…</p>}
+    {sources === 'unavailable' && <ReportReadFailure message="Could not load all inventory sources."
+      onRetry={() => { setSources('loading'); void loadData() }} />}
     
     <div className="bg-white rounded-3xl border border-slate-200 p-6 mb-6">
     
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
     
-    <select
+    <FormField label="Month"><select
     value={month}
     onChange={(e)=>
     setMonth(
@@ -497,9 +459,9 @@ return (
     )
     }
     
-    </select>
+    </select></FormField>
     
-    <input
+    <FormField label="Year"><input
     type="number"
     value={year}
     onChange={(e)=>
@@ -510,9 +472,9 @@ return (
     )
     }
     className="border border-slate-200 rounded-2xl p-3"
-    />
+    /></FormField>
     
-    <select
+    <FormField label="Factory"><select
     value={factory}
     onChange={(e)=>
     setFactory(
@@ -554,7 +516,7 @@ return (
     )
     }
     
-    </select>
+    </select></FormField>
     
     </div>
     
@@ -564,7 +526,7 @@ return (
 onClick={
 generateClosing
 }
-disabled={saving}
+disabled={saving || sources !== 'ready'}
 className="
 px-8
 py-3
@@ -589,6 +551,7 @@ saving
     
     </div>
 
+    {sources === 'ready' && <>
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
 
 <div className="bg-white rounded-3xl border border-slate-200 p-6">
@@ -657,7 +620,7 @@ row.finished_stock || 0
     
     </div>
     
-    <div className="overflow-x-auto">
+    <div className="erp-report-table">
     
     <table className="w-full">
     
@@ -725,6 +688,7 @@ row.finished_stock || 0
     </div>
     
     </div>
+    </>}
     
     </div>
     

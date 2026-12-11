@@ -1,4 +1,10 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+
+import { RecordResults } from '@/components/record-results'
+import { dispatchRecord } from '@/lib/record-display'
+
+import { FormField, PageHeader } from '@/components/erp-ui'
 
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '@/lib/supabase'
@@ -79,29 +85,18 @@ export default function RecentDispatchPage() {
         'userRole'
       ) || ''
 
-    let query =
-      supabase
+    const { data, error } = await readComplete(() => {
+      const query = supabase
       .from('dispatch_entries')
-      .select('*')
+      .select('*', { count: 'exact' })
       .order(
         'created_at',
         {
           ascending:false
         }
-      )
-
-    if(factoryFilter){
-
-      query =
-        query.eq(
-          'factory',
-          factoryFilter
-        )
-
-    }
-
-    const {data,error} =
-      await query
+      ).order('id')
+      return factoryFilter ? query.eq('factory', factoryFilter) : query
+    }, row => row.id)
 
     if(!error){
 
@@ -117,6 +112,9 @@ export default function RecentDispatchPage() {
             )
       )
 
+    } else {
+      setEntries([])
+      toast.error('Could not load all dispatch entries. Refresh to try again.')
     }
 
     setLoading(false)
@@ -139,30 +137,30 @@ export default function RecentDispatchPage() {
       meshRes,
       transporterRes
     ] = await Promise.all([
-      supabase
+      readComplete(() => supabase
         .from('dispatch_entries')
-        .select('customer_name,factory'),
+        .select("customer_name,factory,id", { count: 'exact' }).order('id'), row => row.id),
     
-      supabase
+      readComplete(() => supabase
         .from('factory_master')
-        .select('factory_name'),
+        .select("factory_name", { count: 'exact' }).order('factory_name'), row => row.factory_name),
     
-      supabase
+      readComplete(() => supabase
         .from('bag_type_master')
-        .select('bag_type'),
+        .select("bag_type", { count: 'exact' }).order('bag_type'), row => row.bag_type),
     
-      supabase
+      readComplete(() => supabase
         .from('bag_name_master')
-        .select('bag_name,factory'),
+        .select("bag_name,factory,id", { count: 'exact' }).order('id'), row => row.id),
     
-      supabase
+      readComplete(() => supabase
         .from('mesh_master')
-        .select('mesh_name')
-        .order('mesh_name'),
+        .select("mesh_name", { count: 'exact' })
+        .order('mesh_name'), row => row.mesh_name),
     
-      supabase
+      readComplete(() => supabase
         .from('transporter_master')
-        .select('transporter_name,factory')
+        .select("transporter_name,factory,id", { count: 'exact' }).order('id'), row => row.id)
     ])
     
     setCustomers([
@@ -553,17 +551,7 @@ allowDadiFactory
 
         {/* HEADER */}
 
-        <div className="mb-6">
-
-          <p className="text-slate-500 text-sm">
-            Dispatch Management
-          </p>
-
-          <h1 className="text-4xl font-bold text-slate-900 mt-2">
-            Recent Dispatch Entries
-          </h1>
-
-        </div>
+        <PageHeader eyebrow="Dispatch" title="Recent Dispatch" description="Look up and correct saved shipments." />
 
         {/* FILTERS */}
 
@@ -571,7 +559,7 @@ allowDadiFactory
 
           <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
 
-            <select
+            <FormField label="Customer"><select
               value={customerFilter}
               onChange={(e)=>
                 setCustomerFilter(
@@ -596,10 +584,10 @@ allowDadiFactory
                 )
               )}
 
-            </select>
+            </select></FormField>
 
 
-            <input
+            <FormField label="From"><input
               type="date"
               value={fromDate}
               onChange={(e)=>
@@ -608,9 +596,9 @@ allowDadiFactory
                 )
               }
               className="border border-slate-200 p-3 rounded-2xl"
-            />
+            /></FormField>
 
-            <input
+            <FormField label="To"><input
               type="date"
               value={toDate}
               onChange={(e)=>
@@ -619,9 +607,9 @@ allowDadiFactory
                 )
               }
               className="border border-slate-200 p-3 rounded-2xl"
-            />
+            /></FormField>
 
-            <input
+            <FormField label="Search"><input
               type="text"
               placeholder="Search..."
               value={search}
@@ -631,7 +619,7 @@ allowDadiFactory
                 )
               }
               className="border border-slate-200 p-3 rounded-2xl"
-            />
+            /></FormField>
 
           </div>
 
@@ -639,7 +627,8 @@ allowDadiFactory
 
         {/* TABLE */}
 
-        <div className="overflow-x-auto bg-white rounded-3xl shadow-sm border border-slate-200">
+        <RecordResults label="Dispatch entries" count={filteredEntries.length} records={filteredEntries.slice(0, visibleCount).map(row => ({ ...dispatchRecord(row), actions: <><button type="button" className="erp-btn-secondary" onClick={() => startEdit(row)}>Edit</button><button type="button" className="erp-btn-danger" onClick={() => deleteEntry(row.id)}>Delete</button></> }))}>
+<div className="erp-report-table bg-white rounded-3xl shadow-sm border border-slate-200">
 
           <table className="w-full text-sm min-w-[2400px]">
 
@@ -857,7 +846,7 @@ entry.loading_pending
                               entry
                             )
                           }
-                          className="bg-slate-800 text-white px-3 py-2 rounded-xl"
+                          className="erp-btn-secondary"
                         >
                           Edit
                         </button>
@@ -868,7 +857,7 @@ entry.loading_pending
                               entry.id
                             )
                           }
-                          className="bg-red-500 text-white px-3 py-2 rounded-xl"
+                          className="erp-btn-danger"
                         >
                           Delete
                         </button>
@@ -884,6 +873,7 @@ entry.loading_pending
           </table>
 
         </div>
+</RecordResults>
 
         {/* LOAD MORE */}
 
@@ -1484,11 +1474,11 @@ className="border rounded-xl p-3 w-full"
 
 </div>
 
-              <div className="flex gap-3 mt-6">
+              <div className="erp-edit-actions flex gap-3 mt-6">
 
                 <button
                   onClick={saveEdit}
-                  className="bg-slate-800 text-white px-5 py-3 rounded-2xl"
+                  className="erp-btn-primary"
                 >
                   Save
                 </button>

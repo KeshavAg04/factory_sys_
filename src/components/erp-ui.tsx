@@ -32,10 +32,12 @@ export function PageShell({
 export function PageHeader({
   eyebrow,
   title,
+  description,
   actions,
 }: {
   eyebrow?: string
   title: string
+  description?: string
   actions?: ReactNode
 }) {
   return (
@@ -50,6 +52,7 @@ export function PageHeader({
         <h1 className="erp-page-title">
           {title}
         </h1>
+        {description && <p className="erp-page-description">{description}</p>}
       </div>
 
       {actions && (
@@ -136,30 +139,23 @@ export function StatCard({
   value,
   unit,
   support,
+  icon,
   tone = 'slate',
 }: {
   label: string
   value: ReactNode
   unit?: string
-  support?: string
+  support?: ReactNode
+  icon?: ReactNode
   tone?: CardTone
 }) {
   return (
     <article className={`erp-stat-card erp-stat-${tone}`}>
-      <div className="erp-stat-icon" />
-
-      <p className="erp-stat-label">
-        {label}
-      </p>
-
-      <div className="erp-stat-value">
-        {value}
-        {unit && (
-          <span>
-            {unit}
-          </span>
-        )}
+      <div className="erp-stat-heading">
+        {icon && <div className="erp-stat-icon" aria-hidden="true">{icon}</div>}
+        <p className="erp-stat-label">{label}</p>
       </div>
+      <div className="erp-stat-value">{value}{unit && <span>{unit}</span>}</div>
 
       {support && (
         <p className="erp-stat-support">
@@ -188,4 +184,35 @@ export function EmptyState({
       </p>
     </div>
   )
+}
+
+export type TotalsStatus = 'loading' | 'ready' | 'unavailable'
+
+export function MetricStrip({ items, label = 'Report totals', status = 'ready' }: {
+  items: { label: string; value: ReactNode; support?: ReactNode }[]
+  label?: string
+  status?: TotalsStatus
+}) {
+  return <dl className="erp-metric-strip" aria-label={status === 'loading' ? `${label} loading` : label} aria-busy={status === 'loading' || undefined}>
+    {items.map(item => <div key={item.label}>
+      <dt>{item.label}</dt><dd className="erp-numeral">{status === 'ready' ? item.value : status === 'loading'
+        ? <><span className="erp-metric-placeholder" aria-hidden="true" /><span className="sr-only">Loading</span></> : '—'}</dd>
+      {status === 'ready' && item.support && <dd className="erp-metric-support">{item.support}</dd>}
+    </div>)}
+  </dl>
+}
+
+export function BusinessSummary({ title, value, support, secondary, dispatch = false }: {
+  title: string; value: ReactNode; support?: ReactNode
+  secondary: { label: string; value: ReactNode; support?: ReactNode }[]
+  dispatch?: boolean
+}) {
+  return <section className="erp-business-summary" data-dispatch={dispatch}>
+    <div className="erp-business-lead">
+      <h2>{title}</h2>
+      <p className="erp-numeral">{value}</p>
+      {support}
+    </div>
+    <MetricStrip items={secondary} label={`${title} supporting totals`} />
+  </section>
 }

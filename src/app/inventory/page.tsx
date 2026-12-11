@@ -1,7 +1,16 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+import { ReportReadFailure } from '@/components/report-controls'
+
+import { RecordResults, type MobileRecord } from '@/components/record-results'
 
 import { useEffect, useMemo, useState } from 'react'
 
+import { FormField, MetricStrip, PageHeader, type TotalsStatus } from '@/components/erp-ui'
+import { inRange } from '@/lib/dashboard'
+import { monthBounds } from '@/lib/productionReporting'
+import { formatBags, formatMT } from '@/lib/formatters'
+import { getUserProfile } from '@/lib/getUserRole'
 import { supabase } from '@/lib/supabase'
 
 export default function InventoryPage(){
@@ -36,125 +45,53 @@ useState<any[]>([])
 const [userFactory,setUserFactory] =
 useState('')
 
-useEffect(()=>{
+const [status, setStatus] = useState<TotalsStatus>('loading')
+const [attempt, setAttempt] = useState(0)
 
-    const factory =
-    localStorage.getItem(
-    'userFactory'
-    ) || ''
-    
-    setUserFactory(factory)
-    
-    if(factory){
-    
-    setSelectedFactory(
-    factory
-    )
-    
+useEffect(() => {
+  const controller = new AbortController()
+
+  async function loadData() {
+    try {
+      const profile = await getUserProfile()
+      if (controller.signal.aborted) return
+      if (!profile?.role) throw new Error('Profile unavailable')
+
+      const [factories, names, opening, inward, transfers, production, dispatch, closing] = await Promise.all([
+        readComplete(() => supabase.from('factory_master').select("factory_name", { count: 'exact' }).order('factory_name'), row => row.factory_name, controller.signal),
+        readComplete(() => supabase.from('bag_name_master').select('id,bag_name', { count: 'exact' }).order('id'), row => row.id, controller.signal),
+        readComplete(() => supabase.from('opening_stock').select('id,bag_name,opening_quantity,minimum_stock', { count: 'exact' }).order('id'), row => row.id, controller.signal),
+        readComplete(() => supabase.from('empty_bag_inward').select('id,bag_name,factory,quantity', { count: 'exact' }).order('id'), row => row.id, controller.signal),
+        readComplete(() => supabase.from('factory_transfers').select('id,bag_name,from_factory,to_factory,quantity', { count: 'exact' }).order('id'), row => row.id, controller.signal),
+        readComplete(() => supabase.from('production_entries').select('id,bag_name,factory,production_date,quantity', { count: 'exact' }).order('id'), row => row.id, controller.signal),
+        readComplete(() => supabase.from('dispatch_entries').select('id,bag_name,factory,dispatch_date,dispatch_bags,quantity', { count: 'exact' }).order('id'), row => row.id, controller.signal),
+        readComplete(() => supabase.from('inventory_closing').select('year,month,factory,bag_name,empty_stock,finished_stock', { count: 'exact' }).order('year').order('month').order('factory').order('bag_name'), row => JSON.stringify([row.year, row.month, row.factory, row.bag_name]), controller.signal),
+      ])
+      if (controller.signal.aborted) return
+      if ([factories, names, opening, inward, transfers, production, dispatch, closing].some(result => result.error)) {
+        throw new Error('Inventory sources unavailable')
+      }
+
+      const assignedFactory = profile.factory || ''
+      setUserFactory(assignedFactory)
+      if (assignedFactory) setSelectedFactory(assignedFactory)
+      setFactories(['All Factories', ...(factories.data || []).map(row => row.factory_name)])
+      setBagNames(names.data || [])
+      setOpeningStock(opening.data || [])
+      setInwardEntries(inward.data || [])
+      setTransfers(transfers.data || [])
+      setProductionEntries(production.data || [])
+      setDispatchEntries(dispatch.data || [])
+      setClosingData(closing.data || [])
+      setStatus('ready')
+    } catch {
+      if (!controller.signal.aborted) setStatus('unavailable')
     }
+  }
 
-loadData()
-
-},[])
-
-async function loadData(){
-
-    const [
-        factoryRes,
-        bagNameRes,
-        openingRes,
-        inwardRes,
-        transferRes,
-        productionRes,
-        dispatchRes,
-        closingRes
-        ] = await Promise.all([
-
-supabase
-.from('factory_master')
-.select('factory_name'),
-
-supabase
-.from('bag_name_master')
-.select('*'),
-
-supabase
-.from('opening_stock')
-.select('*'),
-
-supabase
-.from('empty_bag_inward')
-.select('*'),
-
-supabase
-.from('factory_transfers')
-.select('*'),
-
-supabase
-.from('production_entries')
-.select('*'),
-
-supabase
-.from('dispatch_entries')
-.select('*'),
-
-supabase
-.from('inventory_closing')
-.select('*')
-
-])
-
-setFactories(
-[
-'All Factories',
-...(factoryRes.data?.map(
-f=>f.factory_name
-) || [])
-]
-)
-
-setBagNames(
-    bagNameRes.data || []
-    )
-
-setOpeningStock(
-openingRes.data || []
-)
-
-setInwardEntries(
-inwardRes.data || []
-)
-
-setTransfers(
-transferRes.data || []
-)
-
-setProductionEntries(
-productionRes.data || []
-)
-
-setDispatchEntries(
-dispatchRes.data || []
-)
-
-const previousMonth =
-new Date()
-
-previousMonth.setMonth(
-previousMonth.getMonth()-1
-)
-
-const closingMonth =
-previousMonth.getMonth()+1
-
-const closingYear =
-previousMonth.getFullYear()
-
-setClosingData(
-    closingRes.data || []
-    )
-
-}
+  void loadData()
+  return () => controller.abort()
+}, [attempt])
 
 const previousMonth =
 new Date()
@@ -490,173 +427,50 @@ item.dispatched
     )
     
     
+    const { from, to } = monthBounds(0)
+    const monthlyProduction = productionEntries
+      .filter(row => (selectedFactory === 'All Factories' || row.factory === selectedFactory) && inRange(row.production_date, { from, to }))
+      .reduce((sum, row) => sum + Number(row.quantity || 0), 0)
+    const monthlyDispatch = dispatchEntries
+      .filter(row => (selectedFactory === 'All Factories' || row.factory === selectedFactory) && inRange(row.dispatch_date, { from, to }))
+      .reduce((sum, row) => sum + Number(row.quantity || 0), 0)
+
+    const records: MobileRecord[] = inventoryData.map(row => ({
+      key: row.bag_name,
+      title: row.bag_name,
+      meta: row.balance < row.minimum_stock ? 'Low empty packaging stock' : undefined,
+      primary: [
+        ['Empty bags', formatBags(row.balance)],
+        ['Finished bags', formatBags(row.finishedBalance)],
+        ['Minimum empty stock', formatBags(row.minimum_stock)],
+      ],
+      details: [
+        ['Opening empty', formatBags(row.opening)], ['Inward', formatBags(row.inward)],
+        ['Transfer in', formatBags(row.transferIn)], ['Transfer out', formatBags(row.transferOut)],
+        ['Empty bags consumed', formatBags(row.consumed)], ['Opening finished', formatBags(row.openingFinished)],
+        ['Produced', formatBags(row.produced)], ['Dispatched', formatBags(row.dispatched)],
+      ],
+    }))
+
     return (
+      <div className="erp-page space-y-6">
+        <PageHeader eyebrow="Inventory" title="Inventory Dashboard" description="Review empty packaging, finished bags and stock movements." actions={
+          <FormField label="Factory">
+            <select value={selectedFactory} onChange={event => setSelectedFactory(event.target.value)} disabled={Boolean(userFactory)}>
+              {factories.map(factory => <option key={factory}>{factory}</option>)}
+            </select>
+          </FormField>
+        } />
+        {status === 'unavailable' && <ReportReadFailure message="Could not load all inventory sources."
+          onRetry={() => { setStatus('loading'); setAttempt(value => value + 1) }} />}
+        <MetricStrip status={status} label="Inventory totals" items={[
+          { label: 'Empty packaging', value: formatBags(totalEmptyStock) + ' bags' },
+          { label: 'Finished goods', value: formatBags(totalFinishedStock) + ' bags' },
+          { label: 'Monthly production', value: formatBags(monthlyProduction) + ' bags' },
+          { label: 'Monthly dispatch', value: formatMT(monthlyDispatch) },
+        ]} />
 
-        <div className="p-4 md:p-6 space-y-6">
-        
-        <div className="flex flex-col md:flex-row justify-between gap-4">
-        
-        <div>
-        
-        <p className="text-slate-500">
-        Inventory Management
-        </p>
-        
-        <h1 className="text-4xl font-bold">
-        Inventory Dashboard
-        </h1>
-        
-        </div>
-        
-        <select
-value={selectedFactory}
-onChange={(e)=>
-setSelectedFactory(
-e.target.value
-)
-}
-disabled={
-userFactory !== ''
-}
-className="
-border
-rounded-xl
-p-3
-bg-white
-disabled:bg-slate-100
-disabled:cursor-not-allowed
-"
->
-        
-        {factories.map(
-        factory=>(
-        <option
-        key={factory}
-        value={factory}
-        >
-        {factory}
-        </option>
-        )
-        )}
-        
-        </select>
-        
-        </div>
-        
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        
-        <div className="bg-white p-6 rounded-3xl">
-        
-        <p className="text-slate-500">
-        Empty Bags Stock
-        </p>
-        
-        <h1 className="text-3xl font-bold">
-        {totalEmptyStock.toLocaleString('en-IN')}
-        </h1>
-        
-        </div>
-        
-        <div className="bg-white p-6 rounded-3xl">
-        
-        <p className="text-slate-500">
-        Finished Goods
-        </p>
-        
-        <h1 className="text-3xl font-bold">
-        {Number(totalFinishedStock).toLocaleString('en-IN', {
-        minimumFractionDigits:2,
-        maximumFractionDigits:2
-        })}
-        </h1>
-        
-        </div>
-        <div className="bg-white p-6 rounded-3xl">
-
-<p className="text-slate-500">
-Monthly Production
-</p>
-
-<h1 className="text-3xl font-bold">
-{
-productionEntries
-.filter(row=>{
-
-const date =
-new Date(
-row.production_date
-)
-
-const now =
-new Date()
-
-return (
-date.getMonth() ===
-now.getMonth()
-&&
-date.getFullYear() ===
-now.getFullYear()
-)
-
-})
-.reduce(
-(sum,row)=>
-sum +
-Number(
-row.quantity || 0
-),
-0
-)
-.toFixed(2)
-}
-</h1>
-
-</div>
-<div className="bg-white p-6 rounded-3xl">
-
-<p className="text-slate-500">
-Monthly Dispatch
-</p>
-
-<h1 className="text-3xl font-bold">
-{
-dispatchEntries
-.filter(row=>{
-
-const date =
-new Date(
-row.dispatch_date
-)
-
-const now =
-new Date()
-
-return (
-date.getMonth() ===
-now.getMonth()
-&&
-date.getFullYear() ===
-now.getFullYear()
-)
-
-})
-.reduce(
-(sum,row)=>
-sum +
-Number(
-row.quantity || 0
-),
-0
-)
-.toFixed(2)
-}
-</h1>
-
-</div>
-        
-        </div>
-        
-        <div className="bg-white rounded-3xl p-6">
+        {status === 'ready' && <div className="bg-white rounded-3xl p-6">
         
         <h2 className="text-2xl font-bold mb-4">
         Low Stock Alerts
@@ -715,9 +529,10 @@ row.quantity || 0
         
         </div>
         
-        </div>
+        </div>}
         
-        <div className="bg-white rounded-3xl overflow-x-auto">
+        <RecordResults label="Stock by bag" loading={status === 'loading'} unavailable={status === 'unavailable'} records={records}>
+<div className="bg-white rounded-3xl erp-report-table">
         
         <div className="p-6">
         
@@ -855,7 +670,7 @@ item.consumed > 0
         
         </div>
         
-        <div className="bg-white rounded-3xl overflow-x-auto">
+        <div className="bg-white rounded-3xl erp-report-table">
         
         <div className="p-6">
         
@@ -943,6 +758,7 @@ item.finishedBalance > 0
         </table>
         
         </div>
+</RecordResults>
         
         </div>
         

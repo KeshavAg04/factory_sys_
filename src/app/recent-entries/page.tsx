@@ -1,4 +1,10 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+
+import { RecordResults } from '@/components/record-results'
+import { productionRecord } from '@/lib/record-display'
+
+import { FormField, PageHeader } from '@/components/erp-ui'
 
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '@/lib/supabase'
@@ -81,25 +87,20 @@ export default function RecentEntriesPage() {
           'userRole'
         ) || ''
 
-      const [meshRes, bagTypeRes, bagNameRes, rateRes] =
+      const [bagNameRes, rateRes] =
         await Promise.all([
-          supabase
-            .from('rate_master')
-            .select('mesh,factory'),
-          supabase
-            .from('rate_master')
-            .select('bag_type,factory'),
-          supabase
+          readComplete(() => supabase
             .from('bag_name_master')
-            .select('*'),
-          supabase
+            .select("*", { count: 'exact' }).order('id'), row => row.id),
+          readComplete(() => supabase
             .from('rate_master')
-            .select('*'),
+            .select('id,mesh,bag_type,rate,factory', { count: 'exact' }).order('id'), row => row.id),
         ])
+      if (bagNameRes.error || rateRes.error) toast.error('Could not load all entry options. Refresh to try again.')
 
       setMeshes([
         ...new Set(
-          (meshRes.data || []).map(
+          (rateRes.data || []).map(
           (item: { mesh: string; factory?: string | null }) =>
             item
           )
@@ -119,7 +120,7 @@ export default function RecentEntriesPage() {
 
       setBagTypes([
         ...new Set(
-          (bagTypeRes.data || [])
+          (rateRes.data || [])
           .filter(
             (item: { factory?: string | null }) =>
               isVisibleForDemoMode(
@@ -166,12 +167,12 @@ export default function RecentEntriesPage() {
       ) || ''
 
     const { data, error } =
-      await supabase
+      await readComplete(() => supabase
         .from('production_entries')
-        .select('*')
+        .select("*", { count: 'exact' })
         .order('created_at', {
           ascending: false,
-        })
+        }).order('id'), row => row.id)
 
         if (!error) {
 
@@ -198,6 +199,9 @@ export default function RecentEntriesPage() {
             filteredData
           )
         
+        } else {
+          setEntries([])
+          toast.error('Could not load all production entries. Refresh to try again.')
         }
 
     setLoading(false)
@@ -489,24 +493,14 @@ allowedRoles={[
 
         {/* HEADER */}
 
-        <div className="mb-6">
-
-          <p className="text-slate-500 text-sm">
-            Production Management
-          </p>
-
-          <h1 className="text-4xl font-bold text-slate-900 mt-2">
-            Recent Entries
-          </h1>
-
-        </div>
+        <PageHeader eyebrow="Production" title="Recent Entries" description="Look up and correct saved production entries." />
 
         {/* FILTERS */}
         <div className="bg-white rounded-3xl shadow-sm border border-slate-200 p-4 mb-6">
 
           <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
 
-          <select
+          <FormField label="Factory"><select
   value={
     userFactory ||
     factoryFilter
@@ -537,9 +531,9 @@ allowedRoles={[
 
 ))}
 
-            </select>
+            </select></FormField>
 
-            <select
+            <FormField label="Machine"><select
               value={machineFilter}
               onChange={(e) =>
                 setMachineFilter(
@@ -564,9 +558,9 @@ allowedRoles={[
 
 ))}
 
-            </select>
+            </select></FormField>
 
-            <select
+            <FormField label="Labour"><select
               value={labourFilter}
               onChange={(e) =>
                 setLabourFilter(
@@ -591,9 +585,9 @@ allowedRoles={[
 
 ))}
 
-            </select>
+            </select></FormField>
 
-            <select
+            <FormField label="Shift"><select
               value={shiftFilter}
               onChange={(e) =>
                 setShiftFilter(
@@ -615,9 +609,9 @@ allowedRoles={[
                 Night
               </option>
 
-            </select>
+            </select></FormField>
 
-            <input
+            <FormField label="Date"><input
               type="date"
               value={dateFilter}
               onChange={(e) =>
@@ -626,9 +620,9 @@ allowedRoles={[
                 )
               }
               className="border border-slate-200 p-3 rounded-2xl"
-              />
+              /></FormField>
 
-            <input
+            <FormField label="Search"><input
               type="text"
               placeholder="Search..."
               value={search}
@@ -638,7 +632,7 @@ allowedRoles={[
                 )
               }
               className="border border-slate-200 p-3 rounded-2xl"
-              />
+              /></FormField>
 
           </div>
 
@@ -646,7 +640,8 @@ allowedRoles={[
 
         {/* TABLE */}
 
-        <div className="overflow-x-auto bg-white rounded-3xl shadow-sm border border-slate-200">
+        <RecordResults label="Production entries" count={filteredEntries.length} records={filteredEntries.slice(0, visibleCount).map(row => ({ ...productionRecord(row), actions: <><button type="button" className="erp-btn-secondary" onClick={() => startEdit(row)}>Edit</button><button type="button" className="erp-btn-danger" onClick={() => deleteEntry(row.id)}>Delete</button></> }))}>
+<div className="erp-report-table bg-white rounded-3xl shadow-sm border border-slate-200">
 
           <table className="w-full text-sm">
 
@@ -751,7 +746,7 @@ allowedRoles={[
                       onClick={() =>
                         startEdit(entry)
                       }
-                      className="bg-slate-800 text-white px-3 py-2 rounded-xl"
+                      className="erp-btn-secondary"
                       >
                       Edit
                     </button>
@@ -760,7 +755,7 @@ allowedRoles={[
                       onClick={() =>
                         deleteEntry(entry.id)
                       }
-                      className="bg-red-400 text-white px-3 py-2 rounded-xl"
+                      className="erp-btn-danger"
                       >
                       Delete
                     </button>
@@ -776,6 +771,7 @@ allowedRoles={[
           </table>
 
         </div>
+</RecordResults>
 
         {/* LOAD MORE */}
 
@@ -813,7 +809,7 @@ allowedRoles={[
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-                <input
+                <FormField label="Date"><input
                   type="date"
                   value={editData.production_date || ''}
                   onChange={(e) =>
@@ -823,9 +819,9 @@ allowedRoles={[
                     })
                   }
                   className="border border-slate-200 p-3 rounded-2xl"
-                />
+                /></FormField>
 
-                <input
+                <FormField label="Factory"><input
                   value={editData.factory || ''}
                   onChange={(e) =>
                     updateEditData({
@@ -835,9 +831,9 @@ allowedRoles={[
                   }
                   placeholder="Factory"
                   className="border border-slate-200 p-3 rounded-2xl"
-                />
+                /></FormField>
 
-                <input
+                <FormField label="Machine"><input
                   value={editData.machine || ''}
                   onChange={(e) =>
                     updateEditData({
@@ -847,9 +843,9 @@ allowedRoles={[
                   }
                   placeholder="Machine"
                   className="border border-slate-200 p-3 rounded-2xl"
-                />
+                /></FormField>
 
-                <input
+                <FormField label="Labour name"><input
                   value={editData.labour_name || ''}
                   onChange={(e) =>
                     updateEditData({
@@ -859,9 +855,9 @@ allowedRoles={[
                   }
                   placeholder="Labour Name"
                   className="border border-slate-200 p-3 rounded-2xl"
-                />
+                /></FormField>
 
-                <select
+                <FormField label="Shift"><select
                   value={editData.shift || ''}
                   onChange={(e) =>
                     updateEditData({
@@ -877,9 +873,9 @@ allowedRoles={[
                   <option value="Night">
                     Night
                   </option>
-                </select>
+                </select></FormField>
 
-                <select
+                <FormField label="Mesh"><select
                   value={editData.mesh || ''}
                   onChange={(e) =>
                     updateEditData({
@@ -900,9 +896,9 @@ allowedRoles={[
                       {mesh}
                     </option>
                   ))}
-                </select>
+                </select></FormField>
 
-                <select
+                <FormField label="Bag type"><select
                   value={editData.bag_type || ''}
                   onChange={(e) =>
                     updateEditData({
@@ -923,9 +919,9 @@ allowedRoles={[
                       {bagType}
                     </option>
                   ))}
-                </select>
+                </select></FormField>
 
-                <select
+                <FormField label="Bag name"><select
                   value={editData.bag_name || ''}
                   onChange={(e) =>
                     updateEditData({
@@ -946,9 +942,9 @@ allowedRoles={[
                       {bag.bag_name}
                     </option>
                   ))}
-                </select>
+                </select></FormField>
 
-                <input
+                <FormField label="Quantity (bags)"><input
                   type="number"
                   value={editData.quantity || ''}
                   onChange={(e) =>
@@ -959,31 +955,31 @@ allowedRoles={[
                   }
                   placeholder="Quantity"
                   className="border border-slate-200 p-3 rounded-2xl"
-                />
+                /></FormField>
 
-                <input
+                <FormField label="Rate per bag"><input
                   type="number"
                   value={editData.rate || 0}
                   readOnly
                   placeholder="Rate"
                   className="border border-slate-200 bg-slate-100 p-3 rounded-2xl"
-                />
+                /></FormField>
 
-                <input
+                <FormField label="Amount"><input
                   type="number"
                   value={editData.amount || 0}
                   readOnly
                   placeholder="Amount"
                   className="border border-slate-200 bg-slate-100 p-3 rounded-2xl"
-                />
+                /></FormField>
 
               </div>
 
-              <div className="flex gap-3 mt-6">
+              <div className="erp-edit-actions flex gap-3 mt-6">
 
                 <button
                   onClick={saveEdit}
-                  className="bg-slate-800 text-white px-5 py-3 rounded-2xl"
+                  className="erp-btn-primary"
                   >
                   Save
                 </button>

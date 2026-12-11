@@ -1,4 +1,11 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+import { ReportReadFailure } from '@/components/report-controls'
+
+import { EntryActions, EntrySection, useEntrySubmission } from '@/components/entry-workflow'
+import { formatBags, formatCurrency, formatMT } from '@/lib/formatters'
+
+import { FormField, PageHeader, PageShell } from '@/components/erp-ui'
 
 import {
   useEffect,
@@ -92,8 +99,10 @@ useState<any[]>([])
   const [remarks,setRemarks]=
     useState('')
 
-  const [availableStock,setAvailableStock]=
-    useState(0)
+  const [stock, setStock] = useState<{ scope: string; amount: number | null }>()
+  const [stockAttempt, setStockAttempt] = useState(0)
+  const stockScope = JSON.stringify([factory, bagType, bagName, mesh, stockAttempt])
+  const availableStock = stock?.scope === stockScope ? stock.amount : null
 
   const [factories,setFactories]=
     useState<any[]>([])
@@ -104,11 +113,15 @@ useState<any[]>([])
   const [bagTypes,setBagTypes]=
     useState<any[]>([])
 
-  const [meshes,setMeshes]=
-    useState<string[]>([])
+  const [meshChoices, setMeshChoices] = useState<{ bag: string; values: string[]; failed: boolean }>()
+  const [meshAttempt, setMeshAttempt] = useState(0)
+  const meshes = meshChoices?.bag === bagName ? meshChoices.values : []
 
   const formRef=
     useRef<HTMLFormElement>(null)
+  const entry = useEntrySubmission(formRef)
+  const [masterError, setMasterError] = useState(false)
+  const [transporterError, setTransporterError] = useState(false)
 
   useEffect(()=>{
 
@@ -133,33 +146,51 @@ setFactory(factory)
 
   },[])
 
-  useEffect(()=>{
-
-    if(
-      factory &&
-      bagType &&
-      bagName &&
-      mesh
-    ){
-
-      calculateAvailableStock()
-
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = controller.signal
+    async function loadStock() {
+      const [production, dispatch] = await Promise.all([
+        readComplete(() => supabase.from('production_entries').select('id,quantity', { count: 'exact' })
+          .eq('factory', factory).eq('bag_type', bagType).eq('bag_name', bagName).eq('mesh', mesh)
+          .order('id'), row => row.id, signal),
+        readComplete(() => supabase.from('dispatch_entries').select('id,dispatch_bags', { count: 'exact' })
+          .eq('factory', factory).eq('bag_type', bagType).eq('bag_name', bagName).eq('mesh', mesh)
+          .order('id'), row => row.id, signal),
+      ])
+      if (signal.aborted) return
+      if (!production.data || !dispatch.data) {
+        setStock({ scope: stockScope, amount: null })
+        return
+      }
+      const produced = production.data.reduce((sum, row) => sum + Number(row.quantity || 0), 0)
+      const dispatched = dispatch.data.reduce((sum, row) => sum + Number(row.dispatch_bags || 0), 0)
+      setStock({ scope: stockScope, amount: produced - dispatched })
     }
+    if (factory && bagType && bagName && mesh) void loadStock()
+    return () => controller.abort()
+  }, [factory, bagType, bagName, mesh, stockScope])
 
-  },[
-    factory,
-    bagType,
-    bagName,
-    mesh
-  ])
+  useEffect(() => {
+    if (!bagName) return
+    const controller = new AbortController()
+    async function loadMeshes() {
+      const { data } = await readComplete(() => supabase.from('production_entries')
+        .select('id,mesh,factory', { count: 'exact' }).eq('bag_name', bagName).order('id'),
+      row => row.id, controller.signal)
+      if (controller.signal.aborted) return
+      if (!data) {
+        setMeshChoices({ bag: bagName, values: [], failed: true })
+        return
+      }
+      const role = localStorage.getItem('userRole') || ''
+      const values = [...new Set(data.filter(row => isVisibleForDemoMode(row, role)).map(row => row.mesh))]
+      setMeshChoices({ bag: bagName, values, failed: false })
+    }
+    void loadMeshes()
+    return () => controller.abort()
+  }, [bagName, meshAttempt])
 
-  useEffect(()=>{
-
-    loadMeshesForBag()
-
-  },[
-    bagName
-  ])
 
   function setTodayDate(){
 
@@ -260,37 +291,17 @@ setFactory(factory)
         'userRole'
       ) || ''
 
-    const factoriesRes=
-      await supabase
-      .from(
-        'factory_master'
-      )
-      .select('*')
-
-    const bagNameRes=
-      await supabase
-      .from(
-        'bag_name_master'
-      )
-      .select('*')
-
-    const bagTypeRes=
-      await supabase
-      .from(
-        'rate_master'
-      )
-      .select(
-        'bag_type,factory'
-      )
-
-    const customerRes=
-      await supabase
-      .from(
-        'dispatch_entries'
-      )
-      .select(
-        'customer_name,factory'
-      )
+    const [factoriesRes, bagNameRes, bagTypeRes, customerRes] = await Promise.all([
+      readComplete(() => supabase.from('factory_master').select('factory_name', { count: 'exact' })
+        .order('factory_name'), row => row.factory_name),
+      readComplete(() => supabase.from('bag_name_master').select('*', { count: 'exact' })
+        .order('id'), row => row.id),
+      readComplete(() => supabase.from('rate_master').select('id,bag_type,factory', { count: 'exact' })
+        .order('id'), row => row.id),
+      readComplete(() => supabase.from('dispatch_entries').select('id,customer_name,factory', { count: 'exact' })
+        .order('id'), row => row.id),
+    ])
+    setMasterError([factoriesRes, bagNameRes, bagTypeRes, customerRes].some(result => result.error))
 
     setFactories(
       (factoriesRes.data||[])
@@ -356,158 +367,20 @@ setFactory(factory)
 
   }
 
-  async function loadMeshesForBag(){
-
-    if(!bagName){
-
-      setMeshes([])
-
-      return
-    }
-
-    const {data}=
-      await supabase
-      .from(
-        'production_entries'
-      )
-      .select(
-        'mesh,factory'
-      )
-      .eq(
-        'bag_name',
-        bagName
-      )
-
-    const uniqueMeshes=[
-      ...new Set(
-        (
-          data||[]
-        )
-        .filter((item:any)=>
-          isVisibleForDemoMode(
-            item,
-            localStorage.getItem(
-              'userRole'
-            ) || ''
-          )
-        )
-        .map(
-          (item:any)=>
-            item.mesh
-        )
-      )
-    ]
-
-    setMeshes(
-      uniqueMeshes as string[]
-    )
-
-  }
-
-  async function calculateAvailableStock(){
-
-    const productionRes=
-      await supabase
-      .from(
-        'production_entries'
-      )
-      .select(
-        'quantity'
-      )
-      .eq(
-        'factory',
-        factory
-      )
-      .eq(
-        'bag_type',
-        bagType
-      )
-      .eq(
-        'bag_name',
-        bagName
-      )
-      .eq(
-        'mesh',
-        mesh
-      )
-
-      const dispatchRes=
-      await supabase
-      .from(
-      'dispatch_entries'
-      )
-      .select(
-      'dispatch_bags'
-      )
-      .eq(
-        'factory',
-        factory
-      )
-      .eq(
-        'bag_type',
-        bagType
-      )
-      .eq(
-        'bag_name',
-        bagName
-      )
-      .eq(
-        'mesh',
-        mesh
-      )
-
-    const produced=
-      (
-        productionRes.data||
-        []
-      ).reduce(
-        (
-          sum:any,
-          row:any
-        )=>
-          sum+
-          Number(
-            row.quantity||0
-          ),
-        0
-      )
-
-      const dispatched=
-      (
-      dispatchRes.data||
-      []
-      ).reduce(
-      (
-      sum:any,
-      row:any
-      )=>
-      sum+
-      Number(
-      row.dispatch_bags||0
-      ),
-      0
-      )
-
-    setAvailableStock(
-      produced-
-      dispatched
-    )
-
-  }
-
   async function loadTransporters(){
     const role =
     localStorage.getItem(
     'userRole'
     ) || ''
 
-    const {data} =
-    await supabase
+    const {data, error} =
+    await readComplete(() => supabase
     .from('transporter_master')
-    .select('*')
+    .select("*", { count: 'exact' })
     .order(
     'transporter_name'
-    )
+    ).order('id'), row => row.id)
+    if (error) setTransporterError(true)
     
     setTransporters(
     (data || [])
@@ -562,6 +435,11 @@ setFactory(factory)
 
         return
 
+      }
+
+      if (availableStock === null) {
+        entry.showError('Wait for available stock to load before saving this dispatch.', [])
+        return
       }
 
       if(
@@ -736,504 +614,96 @@ setSalesAmount(0)
   
       setRemarks('')
   
-      setAvailableStock(0)
+      setStock(undefined)
   
       fetchMasters()
   
     }
   
     return (
-      <RoleGuard
-allowedRoles={[
-'Admin',
-'accounts',
-'demo'
-]}
-allowDadiFactory
->
-  
-      <div className="min-h-screen flex justify-center px-4 py-8">
-  
-        <div className="w-full max-w-4xl">
-  
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 md:p-8">
-  
-            <div className="mb-8">
-  
-              <p className="text-slate-500 text-sm">
-                Dispatch Management
-              </p>
-  
-              <h1 className="text-4xl font-bold text-slate-900 mt-2">
-                Dispatch Entry
-              </h1>
-  
-            </div>
-  
-            <form
-              ref={formRef}
-              onSubmit={saveDispatch}
-              className="grid grid-cols-1 md:grid-cols-2 gap-5"
-            >
-  
-              <input
-                type="date"
-                value={date}
-                onChange={(e)=>
-                  setDate(
-                    e.target.value
-                  )
-                }
-                className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              />
-  
-              <input
-                list="customers"
-                value={customer}
-                onChange={(e)=>
-                  setCustomer(
-                    e.target.value
-                  )
-                }
-                placeholder="Customer Name"
-                className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              />
-  
-              <datalist id="customers">
-  
-                {customers.map(
-                  (item)=>(
-                    <option
-                      key={item}
-                      value={item}
-                    />
-                  )
-                )}
-  
-              </datalist>
+      <RoleGuard allowedRoles={['Admin', 'accounts', 'demo']} allowDadiFactory>
+        <PageShell className="max-w-5xl!">
+          <PageHeader eyebrow="Dispatch" title="Dispatch Entry" description="Record a customer shipment and its freight and loading details." />
+          <form ref={formRef} onChange={entry.clearFieldError} onSubmit={event => entry.submit(event, [
+            { name: "factory", label: "Factory", value: factory },
+            { name: "customer", label: "Customer name", value: customer },
+            { name: "bagType", label: "Bag type", value: bagType },
+            { name: "bagName", label: "Bag name", value: bagName },
+            { name: "mesh", label: "Mesh", value: mesh },
+            { name: "quantity", label: "Dispatch quantity", value: quantity },
+            { name: "dispatchBags", label: "Bags dispatched", value: dispatchBags }
+          ], saveDispatch)} className="erp-entry-form" onInvalidCapture={event => {
+            const field = event.target as HTMLInputElement
+            entry.showError(field.validationMessage, [field.name])
+          }}>
+            {masterError && <ReportReadFailure message="Could not load all entry options." onRetry={() => { setMasterError(false); void fetchMasters() }} />}
+            {transporterError && <ReportReadFailure message="Could not load all transporters."
+              onRetry={() => { setTransporterError(false); void loadTransporters() }} />}
+            {entry.error && <p className="erp-entry-error" role="alert">{entry.error}</p>}
+            <EntrySection title="Customer and invoice" summary={[customer, invoiceNumber].filter(Boolean).join(' / ')} initialOpen>
+              <FormField label="Date"><input type="date" value={date} onChange={event => setDate(event.target.value)} /></FormField>
+              <FormField label="Customer name"><input list="customers" name="customer" value={customer} onChange={event => setCustomer(event.target.value)} /></FormField>
+              <datalist id="customers">{customers.map(item => <option key={item} value={item} />)}</datalist>
+              <FormField label="Invoice number"><input value={invoiceNumber} onChange={event => setInvoiceNumber(event.target.value)} /></FormField>
+              <FormField label="Factory"><select name="factory" value={factory} disabled={Boolean(userFactory)} onChange={event => setFactory(event.target.value)}>
+                <option value="">Select factory</option>
+                {factories.map(item => <option key={item.factory_name} value={item.factory_name}>{item.factory_name}</option>)}
+              </select></FormField>
+            </EntrySection>
 
-              <input
-value={invoiceNumber}
-onChange={(e)=>
-setInvoiceNumber(
-e.target.value
-)
-}
-placeholder="Invoice Number"
-className="h-14 rounded-2xl border border-slate-200 px-4"
-/>
-  
-              <select
-value={factory}
-onChange={(e)=>
-setFactory(
-e.target.value
-)
-}
-disabled={
-userFactory !== ''
-}
-                className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              >
-  
-                <option value="">
-                  Select Factory
-                </option>
-  
-                {factories.map(
-                  (item)=>(
-                    <option
-                      key={item.id}
-                      value={
-                        item.factory_name
-                      }
-                    >
-                      {
-                        item.factory_name
-                      }
-                    </option>
-                  )
-                )}
-  
-              </select>
-  
-              <select
-                value={bagType}
-                onChange={(e)=>
-                  setBagType(
-                    e.target.value
-                  )
-                }
-                className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              >
-  
-                <option value="">
-                  Select Bag Type
-                </option>
-  
-                {bagTypes.map(
-                  (item)=>(
-                    <option
-                      key={item}
-                      value={item}
-                    >
-                      {item}
-                    </option>
-                  )
-                )}
-  
-              </select>
-  
-              <select
-                value={bagName}
-                onChange={(e)=>
-                  setBagName(
-                    e.target.value
-                  )
-                }
-                className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              >
-  
-                <option value="">
-                  Select Bag Name
-                </option>
-  
-                {bagNames.map(
-                  (item)=>(
-                    <option
-                      key={item.id}
-                      value={
-                        item.bag_name
-                      }
-                    >
-                      {
-                        item.bag_name
-                      }
-                    </option>
-                  )
-                )}
-  
-              </select>
-  
-              <select
-                value={mesh}
-                onChange={(e)=>
-                  setMesh(
-                    e.target.value
-                  )
-                }
-                className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              >
-  
-                <option value="">
-                  Select Mesh
-                </option>
-  
-                {meshes.map(
-                  (item)=>(
-                    <option
-                      key={item}
-                      value={item}
-                    >
-                      {item}
-                    </option>
-                  )
-                )}
-  
-              </select>
-  
-              <div className="md:col-span-2">
-  
-                <div className="bg-slate-100 border rounded-2xl p-4">
-  
-                  <p className="text-slate-500 text-sm">
-                  Available Finished Bags
-                  </p>
-  
-                  <h2 className="text-3xl font-bold text-slate-900">
-                    {availableStock}
-                  </h2>
-  
-                </div>
-  
+            <EntrySection title="Product and quantity" summary={[bagName, quantity && formatMT(quantity), dispatchBags && formatBags(dispatchBags) + ' bags'].filter(Boolean).join(' / ')} initialOpen>
+              <FormField label="Bag type"><select name="bagType" value={bagType} onChange={event => setBagType(event.target.value)}>
+                <option value="">Select bag type</option>{bagTypes.map(item => <option key={item}>{item}</option>)}
+              </select></FormField>
+              <FormField label="Bag name"><select name="bagName" value={bagName} onChange={event => setBagName(event.target.value)}>
+                <option value="">Select bag name</option>
+                {bagNames.map(item => <option key={item.id} value={item.bag_name}>{item.bag_name}</option>)}
+              </select></FormField>
+              <FormField label="Mesh"><select name="mesh" value={mesh} onChange={event => setMesh(event.target.value)}>
+                <option value="">Select mesh</option>{meshes.map(item => <option key={item}>{item}</option>)}
+              </select></FormField>
+              {meshChoices?.bag === bagName && meshChoices.failed && <button type="button" className="erp-summary-link"
+                onClick={() => setMeshAttempt(value => value + 1)}>Could not load meshes. Try again</button>}
+              <div className="erp-stock-indicator" aria-live="polite" data-warning={availableStock !== null && Number(dispatchBags) > availableStock}>
+                Available finished bags <strong>{availableStock === null ? '—' : availableStock.toLocaleString('en-IN')}</strong>
+                {stock?.scope === stockScope && stock.amount === null && <button type="button" className="erp-summary-link"
+                  onClick={() => setStockAttempt(value => value + 1)}>Could not check stock. Try again</button>}
+                {availableStock !== null && Number(dispatchBags) > availableStock && <span>The requested bags exceed available finished stock.</span>}
               </div>
-  
-              <input
-                type="number"
-                step="0.001"
-                value={quantity}
-                onChange={(e)=>
-                  setQuantity(
-                    e.target.value
-                  )
-                }
-                placeholder="Dispatch Quantity"
-                className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              />
+              <FormField label="Dispatch quantity (MT)"><input type="number" step="0.001" name="quantity" value={quantity} onChange={event => setQuantity(event.target.value)} /></FormField>
+              <FormField label="Bags dispatched"><input type="number" name="dispatchBags" value={dispatchBags} onChange={event => setDispatchBags(event.target.value)} /></FormField>
+              <FormField label="Sales rate (₹ per MT)"><input type="number" value={salesRate} onChange={event => setSalesRate(event.target.value)} /></FormField>
+            </EntrySection>
 
-<input
-type="number"
-value={salesRate}
-onChange={(e)=>
-setSalesRate(
-e.target.value
-)
-}
-placeholder="Sales Rate PMT"
-className="
-h-14
-rounded-2xl
-border
-border-slate-200
-px-4
-outline-none
-focus:ring-2
-focus:ring-slate-400
-"
-/>
+            <EntrySection title="Transport and freight" summary={[vehicleNo, transporterName].filter(Boolean).join(' / ')}>
+              <FormField label="Vehicle number"><input value={vehicleNo} onChange={event => setVehicleNo(event.target.value)} /></FormField>
+              <FormField label="Transporter name"><input list="transporter-list" value={transporterName} onChange={event => setTransporterName(event.target.value)} /></FormField>
+              <datalist id="transporter-list">{transporters.map(item => <option key={item.id} value={item.transporter_name} />)}</datalist>
+              <FormField label="LR number"><input value={lrNumber} onChange={event => setLrNumber(event.target.value)} /></FormField>
+              <FormField label="LR freight (₹)"><input type="number" value={lrFreight} onChange={event => setLrFreight(event.target.value)} /></FormField>
+              <FormField label="Freight type"><select value={freightType} onChange={event => setFreightType(event.target.value)}>
+                <option>Advance</option><option>To be Paid</option>
+              </select></FormField>
+              <FormField label="Freight rate (₹ per MT)"><input type="number" value={freightPmt} onChange={event => setFreightPmt(event.target.value)} /></FormField>
+            </EntrySection>
 
-<input
-value={salesAmount}
-readOnly
-placeholder="Sales Amount"
-className="
-h-14
-rounded-2xl
-bg-slate-100
-border
-border-slate-200
-px-4
-"
-/>
+            <EntrySection title="Loading and other details" summary={loadingPending ? 'Loading pending' : 'Loading cleared'}>
+              <FormField label="Loading rate (₹ per MT)"><input type="number" value={loadingRate} onChange={event => setLoadingRate(event.target.value)} /></FormField>
+              <FormField label="Loading status"><select value={loadingPending ? 'Yes' : 'No'} onChange={event => setLoadingPending(event.target.value === 'Yes')}>
+                <option value="No">Loading Cleared</option><option value="Yes">Loading Pending</option>
+              </select></FormField>
+              <FormField label="Remarks" className="erp-full-width"><textarea rows={3} value={remarks} onChange={event => setRemarks(event.target.value)} /></FormField>
+            </EntrySection>
 
-<input
-type="number"
-value={dispatchBags}
-onChange={(e)=>
-setDispatchBags(
-e.target.value
-)
-}
-placeholder="No. of Bags Dispatched"
-className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-/>
-  
-              <input
-                value={vehicleNo}
-                onChange={(e)=>
-                  setVehicleNo(
-                    e.target.value
-                  )
-                }
-                placeholder="Vehicle Number"
-                className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              />
-
-<input
-list="transporter-list"
-value={transporterName}
-onChange={(e)=>
-setTransporterName(
-e.target.value
-)
-}
-placeholder="Transporter Name"
-className="
-h-14
-rounded-2xl
-border
-border-slate-200
-px-4
-outline-none
-focus:ring-2
-focus:ring-slate-400
-"
-/>
-
-<datalist id="transporter-list">
-
-{
-transporters.map(
-(item:any)=>(
-
-<option
-key={item.id}
-value={
-item.transporter_name
-}
-/>
-
-)
-)
-
-}
-
-</datalist>
-
-<input
-value={lrNumber}
-onChange={(e)=>
-setLrNumber(
-e.target.value
-)
-}
-placeholder="LR Number"
-className="h-14 rounded-2xl border border-slate-200 px-4"
-/>
-
-<input
-type="number"
-value={lrFreight}
-onChange={(e)=>
-setLrFreight(
-e.target.value
-)
-}
-placeholder="LR Freight"
-className="h-14 rounded-2xl border border-slate-200 px-4"
-/>
-
-<select
-value={freightType}
-onChange={(e)=>
-setFreightType(
-e.target.value
-)
-}
-className="h-14 rounded-2xl border border-slate-200 px-4"
->
-
-<option>
-Advance
-</option>
-
-<option>
-To be Paid
-</option>
-
-</select>
-
-<input
-type="number"
-value={freightPmt}
-onChange={(e)=>
-setFreightPmt(
-e.target.value
-)
-}
-placeholder="Freight PMT"
-className="h-14 rounded-2xl border border-slate-200 px-4"
-/>
-
-<input
-value={totalFreight}
-readOnly
-placeholder="Total Freight"
-className="h-14 rounded-2xl bg-slate-100 border border-slate-200 px-4"
-/>
-
-<input
-type="number"
-value={loadingRate}
-onChange={(e)=>
-setLoadingRate(
-e.target.value
-)
-}
-placeholder="Loading Rate per MT (Default: ₹90)"
-className="h-14 rounded-2xl border border-slate-200 px-4"
-/>
-
-<input
-value={loadingAmount}
-readOnly
-placeholder="Loading Amount"
-className="
-h-14
-rounded-2xl
-bg-slate-100
-border
-border-slate-200
-px-4
-"
-/>
-
-<select
-value={
-loadingPending
-? 'Yes'
-: 'No'
-}
-onChange={(e)=>
-setLoadingPending(
-e.target.value ===
-'Yes'
-)
-}
-className="
-h-14
-rounded-2xl
-border
-border-slate-200
-px-4
-"
->
-
-<option value="No">
-Loading Cleared
-</option>
-
-<option value="Yes">
-Loading Pending
-</option>
-
-</select>
-
-<input
-value={vasuli}
-readOnly
-placeholder="Vasuli"
-className="
-h-14
-rounded-2xl
-bg-slate-100
-border
-border-slate-200
-px-4
-"
-/>
-  
-              <textarea
-                value={remarks}
-                onChange={(e)=>
-                  setRemarks(
-                    e.target.value
-                  )
-                }
-                placeholder="Remarks"
-                className="md:col-span-2 rounded-2xl border border-slate-200 p-4 outline-none focus:ring-2 focus:ring-slate-400 min-h-[100px]"
-              />
-  
-              <div className="md:col-span-2 flex justify-center pt-2">
-  
-                <button
-                  type="submit"
-                  className="h-14 px-10 rounded-2xl bg-slate-900 text-white font-semibold hover:bg-slate-800 transition"
-                >
-                  Save Dispatch
-                </button>
-  
-              </div>
-  
-            </form>
-  
-          </div>
-  
-        </div>
-  
-      </div>
+            <EntrySection title="Calculated summary" summary={formatCurrency(salesAmount)} id="dispatch-summary">
+              <FormField label="Sales amount (₹)"><output className="erp-calculated erp-numeral">{formatCurrency(salesAmount)}</output></FormField>
+              <FormField label="Total freight (₹)"><output className="erp-calculated erp-numeral">{formatCurrency(totalFreight)}</output></FormField>
+              <FormField label="Loading amount (₹)"><output className="erp-calculated erp-numeral">{formatCurrency(loadingAmount)}</output></FormField>
+              <FormField label="Vasuli (₹)"><output className="erp-calculated erp-numeral">{formatCurrency(vasuli)}</output></FormField>
+            </EntrySection>
+            <EntryActions label="Save Dispatch" amount={formatCurrency(salesAmount)} summaryId="dispatch-summary" saving={entry.saving} />
+          </form>
+        </PageShell>
       </RoleGuard>
-  
     )
-  
   }

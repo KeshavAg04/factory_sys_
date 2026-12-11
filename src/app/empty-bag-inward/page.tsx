@@ -1,4 +1,7 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+
+import { FormField, PageHeader } from '@/components/erp-ui'
 
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
@@ -45,19 +48,19 @@ export default function EmptyBagInwardPage() {
   async function loadBagNames(){
 
     const { data,error } =
-    await supabase
+    await readComplete(() => supabase
     .from('bag_name_master')
-    .select('bag_name')
+    .select("bag_name,id", { count: 'exact' })
     .order(
       'bag_name',
       {
         ascending:true
       }
-    )
+    ).order('id'), row => row.id)
 
     if(error){
 
-      console.log(error)
+      alert('Could not load all bag names. Refresh to try again.')
       return
 
     }
@@ -81,19 +84,19 @@ export default function EmptyBagInwardPage() {
   async function loadFactories(){
 
     const {data,error} =
-      await supabase
+      await readComplete(() => supabase
         .from('factory_master')
-        .select('factory_name')
+        .select("factory_name", { count: 'exact' })
         .order(
           'factory_name',
           {
             ascending:true
           }
-        )
+        ), row => row.factory_name)
 
     if(error){
 
-      console.log(error)
+      alert('Could not load all factories. Refresh to try again.')
       return
 
     }
@@ -195,28 +198,12 @@ export default function EmptyBagInwardPage() {
 
       <div className="max-w-3xl mx-auto">
 
-        <div className="mb-6">
-
-          <p className="text-slate-500 text-sm">
-            Inventory Management
-          </p>
-
-          <h1 className="text-4xl font-bold text-slate-900 mt-2">
-            Empty Bag Inward
-          </h1>
-
-        </div>
+        <PageHeader eyebrow="Inventory" title="Empty Bag Inward" description="Record packaging received at a factory." />
 
         <div className="bg-white rounded-3xl shadow-sm border border-slate-200 p-6">
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-
-<label className="block text-sm font-medium mb-2">
-  Inward Date
-</label>
-
-<input
+          <div className="erp-form-grid">
+          <FormField label="Inward Date"><input
   type="date"
   value={inwardDate}
   onChange={(e)=>
@@ -225,17 +212,9 @@ export default function EmptyBagInwardPage() {
     )
   }
   className="w-full border border-slate-200 p-3 rounded-2xl"
-/>
+/></FormField>
 
-</div>
-
-<div>
-
-<label className="block text-sm font-medium mb-2">
-  Factory
-</label>
-
-<select
+<FormField label="Factory"><select
   value={factory}
   onChange={(e)=>
     setFactory(
@@ -260,17 +239,9 @@ export default function EmptyBagInwardPage() {
     )
   )}
 
-</select>
+</select></FormField>
 
-</div>
-
-<div>
-
-<label className="block text-sm font-medium mb-2">
-  Bag Name
-</label>
-
-<select
+<FormField label="Bag Name"><select
   value={bagName}
   onChange={(e)=>
     setBagName(
@@ -295,17 +266,9 @@ export default function EmptyBagInwardPage() {
   )
 )}
 
-</select>
+</select></FormField>
 
-</div>
-
-<div>
-
-<label className="block text-sm font-medium mb-2">
-  Quantity
-</label>
-
-<input
+<FormField label="Quantity (bags)"><input
   type="number"
   step="0.01"
   value={quantity}
@@ -316,17 +279,9 @@ export default function EmptyBagInwardPage() {
   }
   className="w-full border border-slate-200 p-3 rounded-2xl"
   placeholder="Enter Quantity"
-/>
+/></FormField>
 
-</div>
-
-<div className="md:col-span-2">
-
-<label className="block text-sm font-medium mb-2">
-  Remarks
-</label>
-
-<input
+<FormField label="Remarks" className="erp-full-width"><input
   type="text"
   value={remarks}
   onChange={(e)=>
@@ -336,16 +291,14 @@ export default function EmptyBagInwardPage() {
   }
   className="w-full border border-slate-200 p-3 rounded-2xl"
   placeholder="Remarks"
-/>
-
-</div>
+/></FormField>
 
 </div>
 
 <button
 onClick={saveEntry}
 disabled={loading}
-className="mt-6 bg-slate-900 text-white px-6 py-3 rounded-2xl hover:bg-slate-800 transition"
+className="mt-6 erp-btn-primary px-6 py-3 rounded-2xl hover:bg-slate-800 transition"
 >
 {
 loading

@@ -1,5 +1,9 @@
 'use client'
 
+import { EmptyState, FormField, MetricStrip, PageHeader, type TotalsStatus } from '@/components/erp-ui'
+import { ExcelButton, ReportFilters, ReportReadFailure } from '@/components/report-controls'
+import { fetchComplete } from '@/lib/complete-read'
+
 import {
 useEffect,
 useMemo,
@@ -21,19 +25,24 @@ import {
 isVisibleForDemoMode,
 } from '@/lib/permissions'
 
-export default function MonthlyLabourReportPage(){
+export default function MonthlyLabourReportPage() {
+  return <RoleGuard allowedRoles={['Admin', 'production', 'demo']}>
+    {profile => <MonthlyLabourReport userFactory={profile.factory || ''} role={profile.role || ''} />}
+  </RoleGuard>
+}
+
+function MonthlyLabourReport({ userFactory, role }: { userFactory: string; role: string }) {
 
 const [entries,setEntries] =
 useState<any[]>([])
+const [status, setStatus] = useState<TotalsStatus>('loading')
+const [attempt, setAttempt] = useState(0)
 
 const [factories,setFactories] =
 useState<any[]>([])
 
 const [factory,setFactory] =
-useState('')
-
-const [userFactory,setUserFactory] =
-useState('')
+useState(userFactory)
 
 const currentDate =
 new Date()
@@ -52,105 +61,34 @@ currentDate.getFullYear()
 )
 )
 
-useEffect(()=>{
+useEffect(() => {
+  const controller = new AbortController()
 
-loadUserFactory()
-
-loadFactories()
-
-},[])
-
-useEffect(()=>{
-
-    loadEntries()
-    
-    },[])
-
-async function loadUserFactory(){
-
-const value =
-localStorage.getItem(
-'userFactory'
-) || ''
-
-setUserFactory(value)
-
-if(value){
-
-setFactory(value)
-
-}
-
-}
-
-async function loadFactories(){
-const role =
-localStorage.getItem(
-'userRole'
-) || ''
-
-const {data} =
-await supabase
-.from('factory_master')
-.select('factory_name')
-.order(
-'factory_name',
-{
-ascending:true
-}
-)
-
-setFactories(
-(data || [])
-.filter((item:any)=>
-isVisibleForDemoMode(
-{
-factory_name:
-item.factory_name,
-},
-role
-)
-)
-)
-
-}
-
-async function loadEntries(){
-    const role =
-    localStorage.getItem(
-    'userRole'
-    ) || ''
-
-    const {data,error} =
-    await supabase
-    .from('production_entries')
-    .select('*')
-    .order(
-    'production_date',
-    {
-    ascending:false
+  async function loadReport() {
+    try {
+      const [factoryRows, entryRows] = await Promise.all([
+        fetchComplete(() => supabase.from('factory_master').select('factory_name', { count: 'exact' })
+          .order('factory_name'), row => row.factory_name, controller.signal),
+        fetchComplete(() => {
+          const query = supabase.from('production_entries')
+            .select('id,production_date,factory,labour_name,bag_type,mesh,quantity,rate,amount', { count: 'exact' })
+            .order('production_date', { ascending: false }).order('id')
+          return userFactory ? query.eq('factory', userFactory) : query
+        }, row => row.id, controller.signal),
+      ])
+      if (!controller.signal.aborted) {
+        setFactories(factoryRows.filter(row => isVisibleForDemoMode(row, role)))
+        setEntries(entryRows.filter(row => isVisibleForDemoMode(row, role)))
+        setStatus('ready')
+      }
+    } catch {
+      if (!controller.signal.aborted) setStatus('unavailable')
     }
-    )
-    
-    if(error){
-    
-    console.log(error)
-    
-    return
-    
-    }
-    
-    setEntries(
-    (data || [])
-    .filter((item:any)=>
-    isVisibleForDemoMode(
-    item,
-    role
-    )
-    )
-    )
-    
-    }
+  }
+
+  void loadReport()
+  return () => controller.abort()
+}, [role, userFactory, attempt])
 
 
     const filtered =
@@ -458,60 +396,34 @@ function exportExcel(){
 
 return (
 
-<RoleGuard
-allowedRoles={[
-'Admin',
-'production',
-'demo'
-]}
->
-
 <div className="min-h-screen p-4 md:p-6">
 
 <div className="max-w-7xl mx-auto">
 
-<div className="mb-10">
-
-<p className="text-slate-500 text-sm">
-Production Management
-</p>
-
-<div className="flex justify-between items-end mb-4">
-
-<div>
-
-<h1 className="text-4xl font-bold text-slate-900 mt-2">
-Monthly Labour Report
-</h1>
-
-</div>
-
-<button
-onClick={
-exportExcel
-}
-className="
-px-6
-py-3
-bg-green-600
-text-white
-rounded-2xl
-hover:bg-green-700
-"
->
-
-Export Excel
-
-</button>
-
-</div>
-
-<div className="bg-white rounded-3xl border border-slate-200 p-8 mb-10 shadow-sm">
-
-<div className="grid grid-cols-1 md:grid-cols-[120px_250px_250px] gap-8">
-
-</div>
-
+<PageHeader eyebrow="Production" title="Monthly Labour Report" actions={<ExcelButton disabled={status !== 'ready' || !year} onClick={exportExcel} />} />
+{status === 'unavailable' && <ReportReadFailure message="Could not load all labour records."
+  onRetry={() => { setStatus('loading'); setAttempt(value => value + 1) }} />}
+<ReportFilters>
+  <FormField label="Month"><select value={month} onChange={event => setMonth(event.target.value)}>
+    {Array.from({ length: 12 }, (_, index) => {
+      const value = String(index + 1).padStart(2, '0')
+      return <option key={value} value={value}>{new Date(2024, index, 1).toLocaleDateString('en-IN', { month: 'long' })}</option>
+    })}
+  </select></FormField>
+  <FormField label="Year"><input type="number" value={year} onChange={event => setYear(event.target.value)} /></FormField>
+  <FormField label="Factory"><select value={factory} disabled={Boolean(userFactory)} onChange={event => setFactory(event.target.value)}>
+    <option value="">Select factory</option>
+    {factories.map(item => <option key={item.factory_name} value={item.factory_name}>{item.factory_name}</option>)}
+  </select></FormField>
+</ReportFilters>
+<div className="mt-5"><MetricStrip status={year ? status : 'unavailable'} items={[
+  { label: "Total labour amount", value: formatCurrency(totalAmount) },
+  { label: "Total bags", value: totalQuantity.toLocaleString('en-IN') },
+  { label: "Workers", value: totalLabours },
+]} /></div>
+<div className="mt-5">
+{status === 'loading' && <p className="erp-results-loading" role="status">Loading records…</p>}
+{status === 'ready' && year && filtered.length === 0 && <EmptyState title="No matching records" description="Try a different month or factory." />}
 {
 Object.entries(
 labourGroups
@@ -539,7 +451,7 @@ shadow-sm
 
 </div>
 
-<table className="w-full">
+<div className="erp-report-table"><table className="min-w-[580px] w-full">
 
 <thead>
 
@@ -653,147 +565,17 @@ a+b.amount,
 
 </tbody>
 
-</table>
+</table></div>
 
 </div>
 
 )
 )
 }
-
-
-
-<select
-value={month}
-onChange={(e)=>
-setMonth(
-e.target.value
-)
-}
-className="w-[90px] border border-slate-200 rounded-2xl p-3"
->
-
-{
-Array.from(
-{length:12},
-(_,i)=>(
-<option
-key={i+1}
-value={String(i+1).padStart(2,'0')}
->
-{String(i+1).padStart(2,'0')}
-</option>
-)
-)
-}
-
-</select>
-
-<input
-type="number"
-value={year}
-onChange={(e)=>
-setYear(
-e.target.value
-)
-}
-className="w-[180px] border border-slate-200 rounded-2xl p-3"
-/>
-
-<select
-value={factory}
-onChange={(e)=>
-setFactory(
-e.target.value
-)
-}
-disabled={
-userFactory !== ''
-}
-className="w-[220px] 
-border
-border-slate-200
-rounded-2xl
-p-3
-disabled:bg-slate-100
-"
->
-
-<option value="">
-Select Factory
-</option>
-
-{
-factories.map(
-(item:any)=>(
-<option
-key={item.factory_name}
-value={item.factory_name}
->
-{item.factory_name}
-</option>
-)
-)
-}
-
-</select>
-
+</div>
+</div>
 </div>
 
-</div>
-
-<div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
-
-<div className="bg-white rounded-3xl border border-slate-200 p-6">
-
-<p className="text-slate-500">
-Total Labour Amount
-</p>
-
-<h1 className="text-3xl font-bold">
-₹{
-totalAmount.toLocaleString('en-IN')
-}
-</h1>
-
-</div>
-
-<div className="bg-white rounded-3xl border border-slate-200 p-6">
-
-<p className="text-slate-500">
-Total Bags
-</p>
-
-<h1 className="text-3xl font-bold">
-{
-totalQuantity.toLocaleString('en-IN')
-}
-</h1>
-
-</div>
-
-<div className="bg-white rounded-3xl border border-slate-200 p-6">
-
-<p className="text-slate-500">
-Total Labours
-</p>
-
-<h1 className="text-3xl font-bold">
-{
-totalLabours
-}
-</h1>
-
-</div>
-
-</div>
-
-
-</div>
-
-</div>
-
-</RoleGuard>
 
 )
 

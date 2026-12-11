@@ -1,3 +1,4 @@
+import { fetchComplete } from './complete-read'
 import { supabase } from './supabase'
 import {
   DEMO_FACTORY,
@@ -30,8 +31,6 @@ export type ProductionEntry = {
   created_at?: string | null
 }
 
-const PAGE_SIZE = 1000
-
 export function dateValue(
   value: unknown
 ) {
@@ -58,11 +57,9 @@ export function formatDateValue(
 }
 
 export function monthBounds(
-  offset: number
+  offset: number,
+  now = new Date(),
 ) {
-  const now =
-    new Date()
-
   const start =
     new Date(
       now.getFullYear(),
@@ -121,79 +118,20 @@ export function unknownProductionBagTypeCount(
 }
 
 export async function fetchProductionEntries(
-  factoryFilter = ''
+  factoryFilter = '',
+  role = typeof window === 'undefined' ? '' : localStorage.getItem('userRole') || '',
+  includeAmount = true,
+  signal?: AbortSignal,
 ) {
-  const rows: ProductionEntry[] = []
-  let from = 0
-  const role =
-    typeof window === 'undefined'
-      ? ''
-      : localStorage.getItem(
-          'userRole'
-        ) || ''
-
-  const shouldFilterDemoRows =
-    factoryFilter !== DEMO_FACTORY &&
-    !isDemoRole(role)
-
-  while (true) {
-    let query =
-      supabase
-        .from('production_entries')
-        .select(
-          'id,production_date,labour_name,factory,machine,shift,mesh,bag_type,bag_name,quantity,rate,amount,created_at'
-        )
-        .order(
-          'production_date',
-          {
-            ascending: true,
-          }
-        )
-        .range(
-          from,
-          from + PAGE_SIZE - 1
-        )
-
-    if (factoryFilter) {
-      query =
-        query.eq(
-          'factory',
-          factoryFilter
-        )
-    }
-
-    const {
-      data,
-      error,
-    } = await query
-
-    if (error) {
-      throw error
-    }
-
-    const page =
-      data || []
-
-    rows.push(
-      ...(
-        shouldFilterDemoRows
-          ? page.filter(
-              (row) =>
-                isVisibleForDemoMode(
-                  row,
-                  role
-                )
-            )
-          : page
-      )
-    )
-
-    if (page.length < PAGE_SIZE) {
-      break
-    }
-
-    from += PAGE_SIZE
-  }
-
-  return rows
+  const rows = await fetchComplete<ProductionEntry>(() => {
+    const table = supabase.from('production_entries')
+    const selection = includeAmount
+      ? table.select('id,production_date,labour_name,factory,machine,shift,mesh,bag_type,bag_name,quantity,rate,amount,created_at', { count: 'exact' })
+      : table.select('id,production_date,factory,bag_type,quantity', { count: 'exact' })
+    const query = selection.order('production_date').order('id')
+    return factoryFilter ? query.eq('factory', factoryFilter) : query
+  }, row => row.id, signal)
+  return factoryFilter !== DEMO_FACTORY && !isDemoRole(role)
+    ? rows.filter(row => isVisibleForDemoMode(row, role))
+    : rows
 }

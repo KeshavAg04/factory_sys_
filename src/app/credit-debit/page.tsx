@@ -1,4 +1,7 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+
+import { FormField, PageHeader } from '@/components/erp-ui'
 
 import { useEffect, useState } from 'react'
 
@@ -65,23 +68,16 @@ async function loadCustomers(
 factoryFilter = userFactory
 ){
 
-let query =
-supabase
-.from('dispatch_entries')
-.select('customer_name,invoice_number')
-
-if(factoryFilter){
-
-query =
-query.eq(
-'factory',
-factoryFilter
-)
-
+const { data, error } = await readComplete(() => {
+  const query = supabase.from('dispatch_entries')
+    .select('id,customer_name,invoice_number', { count: 'exact' }).order('id')
+  return factoryFilter ? query.eq('factory', factoryFilter) : query
+}, row => row.id)
+if (error) {
+  setCustomers([])
+  alert('Could not load all customer invoices. Refresh to try again.')
+  return
 }
-
-const {data} =
-await query
 
 const uniqueCustomers =
 
@@ -267,43 +263,19 @@ allowDadiFactory
 
     <div className='p-4 md:p-6 space-y-6'>
     
-    <div>
-    
-    <p className='text-slate-500'>
-    Dispatch Management
-    </p>
-    
-    <h1 className='text-4xl font-bold'>
-    Credit / Debit Notes
-    </h1>
-    
-    </div>
+    <PageHeader eyebrow="Sales adjustments" title="Credit / Debit Notes" description="Record an adjustment against a customer invoice." />
     
     <div className='bg-white rounded-3xl p-6 max-w-4xl'>
     
-    <div className='grid grid-cols-1 md:grid-cols-2 gap-4'>
+    <div className='erp-form-grid'>
     
-    <div>
-    
-    <p className='text-sm text-slate-500 mb-1'>
-    Note Number
-    </p>
-    
-    <input
+    <FormField label="Note Number"><input
     value={noteNumber}
     readOnly
     className='border rounded-xl p-3 bg-slate-100 w-full'
-    />
+    /></FormField>
     
-    </div>
-    
-    <div>
-    
-    <p className='text-sm text-slate-500 mb-1'>
-    Date
-    </p>
-    
-    <input
+    <FormField label="Date"><input
     type='date'
     value={adjustmentDate}
     onChange={e=>
@@ -312,17 +284,9 @@ allowDadiFactory
     )
     }
     className='border rounded-xl p-3 w-full'
-    />
+    /></FormField>
     
-    </div>
-    
-    <div>
-    
-    <p className='text-sm text-slate-500 mb-1'>
-    Customer
-    </p>
-    
-    <select
+    <FormField label="Customer"><select
     value={customerName}
     onChange={e=>
     setCustomerName(
@@ -347,17 +311,9 @@ allowDadiFactory
     )
     )}
     
-    </select>
+    </select></FormField>
     
-    </div>
-    
-    <div>
-    
-    <p className='text-sm text-slate-500 mb-1'>
-    Invoice Number
-    </p>
-    
-    <input
+    <FormField label="Invoice Number"><input
     list="credit-debit-invoices"
     value={invoiceNumber}
     onChange={e=>
@@ -377,17 +333,9 @@ allowDadiFactory
     />
     )
     )}
-    </datalist>
+    </datalist></FormField>
     
-    </div>
-    
-    <div>
-    
-    <p className='text-sm text-slate-500 mb-1'>
-    Type
-    </p>
-    
-    <select
+    <FormField label="Type"><select
     value={adjustmentType}
     onChange={async e=>{
     
@@ -414,17 +362,9 @@ allowDadiFactory
     Debit Note
     </option>
     
-    </select>
+    </select></FormField>
     
-    </div>
-    
-    <div>
-    
-    <p className='text-sm text-slate-500 mb-1'>
-    Amount
-    </p>
-    
-    <input
+    <FormField label="Amount (₹)"><input
     type='number'
     value={amount}
     onChange={e=>
@@ -433,17 +373,9 @@ allowDadiFactory
     )
     }
     className='border rounded-xl p-3 w-full'
-    />
+    /></FormField>
     
-    </div>
-    
-    <div className='md:col-span-2'>
-    
-    <p className='text-sm text-slate-500 mb-1'>
-    Reason
-    </p>
-    
-    <input
+    <FormField label="Reason" className="erp-full-width"><input
     value={reason}
     onChange={e=>
     setReason(
@@ -451,17 +383,9 @@ allowDadiFactory
     )
     }
     className='border rounded-xl p-3 w-full'
-    />
+    /></FormField>
     
-    </div>
-    
-    <div className='md:col-span-2'>
-    
-    <p className='text-sm text-slate-500 mb-1'>
-    Remarks
-    </p>
-    
-    <textarea
+    <FormField label="Remarks" className="erp-full-width"><textarea
     value={remarks}
     onChange={e=>
     setRemarks(
@@ -470,9 +394,7 @@ allowDadiFactory
     }
     rows={4}
     className='border rounded-xl p-3 w-full'
-    />
-    
-    </div>
+    /></FormField>
     
     </div>
     
@@ -480,7 +402,7 @@ allowDadiFactory
     
     <button
     onClick={saveEntry}
-    className='bg-slate-900 text-white px-6 py-3 rounded-xl'
+    className='erp-btn-primary px-6 py-3 rounded-xl'
     >
     
     Save

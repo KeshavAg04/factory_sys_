@@ -1,6 +1,6 @@
 import { supabase } from './supabase'
 
-export async function getUserRole() {
+export async function getUserProfile() {
 
   const {
     data: { user }
@@ -11,9 +11,14 @@ export async function getUserRole() {
   const { data } =
     await supabase
       .from('profiles')
-      .select('role')
+      .select('role,factory')
       .eq('id', user.id)
       .single()
 
-  return data?.role || null
+  return data || null
+}
+
+export async function getUserRole() {
+  const profile = await getUserProfile()
+  return profile?.role || null
 }

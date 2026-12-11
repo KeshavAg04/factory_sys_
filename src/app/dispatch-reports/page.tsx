@@ -1,5 +1,11 @@
 'use client'
 
+import { RecordResults } from '@/components/record-results'
+import { dispatchRecord } from '@/lib/record-display'
+
+import { FormField, MetricStrip, PageHeader } from '@/components/erp-ui'
+import { ExcelButton, ReportDates, ReportFilters, ReportModeSwitch, ReportReadFailure, ReportSelect, type ReportPeriod } from '@/components/report-controls'
+import { adjustmentsForFactory, fetchDispatchRows, fetchSalesAdjustments, readReportLinkFilters, type SalesAdjustment } from '@/lib/dashboard'
 import {
 Fragment,
 useEffect,
@@ -10,9 +16,6 @@ useState
 import * as XLSX from 'xlsx'
 
 import {
-supabase
-} from '@/lib/supabase'
-import {
 groupByFinancialYearAndMonth
 } from '@/lib/financialYear'
 import {
@@ -21,9 +24,6 @@ formatCurrency,
 formatDateDisplay,
 formatMT,
 } from '@/lib/formatters'
-import {
-isVisibleForDemoMode,
-} from '@/lib/permissions'
 import { dateValue, monthBounds } from '@/lib/productionReporting'
 import RoleGuard from '@/components/RoleGuard'
 import ReportSortHeader from '@/components/ReportSortHeader'
@@ -50,14 +50,21 @@ function isInPeriod(value: unknown, from: string, to: string) {
   return (!from || date >= from) && (!to || date <= to)
 }
 
-export default function DispatchReportsPage(){
+export default function DispatchReportsPage() {
+  return <RoleGuard allowedRoles={['Admin', 'accounts', 'demo']} allowDadiFactory>
+    {profile => <DispatchReport role={profile.role || ''} userFactory={profile.factory || ''} />}
+  </RoleGuard>
+}
+
+function DispatchReport({ role, userFactory }: { role: string; userFactory: string }) {
+const [query] = useState(readReportLinkFilters)
 
 const [entries,setEntries]=
 useState<any[]>([])
 
 const [mode,setMode]=
 useState<'detailed'|'summary'>(
-'detailed'
+query.get('group') === 'customer' ? 'summary' : 'detailed'
 )
 
 const [summaryBy,setSummaryBy]=
@@ -69,16 +76,16 @@ const [search,setSearch]=
 useState('')
 
 const [customer,setCustomer]=
-useState('')
+useState(query.get('customer') || '')
 
 const [factory,setFactory]=
-useState('')
+useState(userFactory || query.get('factory') || '')
 
 const [bagType,setBagType]=
 useState('')
 
 const [bagName,setBagName]=
-useState('')
+useState(query.get('bagName') || '')
 
 const [mesh,setMesh]=
 useState('')
@@ -92,139 +99,54 @@ useState('')
 const [vehicle,setVehicle]=
 useState('')
 
-const [fromDate,setFromDate]=
-useState('')
-
-const [toDate,setToDate]=
-useState('')
-
 const [period,setPeriod]=
-useState('month')
+useState<ReportPeriod>(query.get('period') === 'custom' ? 'custom' : 'month')
+const [fromDate,setFromDate] = useState(period === 'custom' ? query.get('from') || '' : '')
+const [toDate,setToDate] = useState(period === 'custom' ? query.get('to') || '' : '')
+const [loaded, setLoaded] = useState(false)
+const [loadError, setLoadError] = useState(false)
+const [adjustmentsError, setAdjustmentsError] = useState(false)
+const [attempt, setAttempt] = useState(0)
+const retry = () => {
+  setLoaded(false)
+  setLoadError(false)
+  setAdjustmentsError(false)
+  setAttempt(value => value + 1)
+}
 
 const [loadingStatus,setLoadingStatus] =
 useState('')
 
 const [adjustments,setAdjustments] =
-useState<any[]>([])
+useState<SalesAdjustment[]>([])
 
-const [userFactory,setUserFactory] =
-useState('')
 
 const [expandedFinancialYears,setExpandedFinancialYears] =
 useState<Record<string,boolean>>({})
 
-useEffect(()=>{
-
-const factory =
-localStorage.getItem(
-'userFactory'
-) || ''
-
-setUserFactory(
-factory
-)
-
-if(factory){
-
-setFactory(
-factory
-)
-
-}
-
-loadEntries(
-factory
-)
-
-},[])
-
-async function loadEntries(
-factoryFilter = ''
-){
-    const role =
-    localStorage.getItem(
-    'userRole'
-    ) || ''
-
-    let dispatchQuery =
-    supabase
-    .from('dispatch_entries')
-    .select('*')
-    .order(
-    'dispatch_date',
-    {
-    ascending:false
-    }
-    )
-
-    if(factoryFilter){
-
-    dispatchQuery =
-    dispatchQuery.eq(
-    'factory',
-    factoryFilter
-    )
-
-    }
-
-    const [
-    dispatchRes,
-    adjustmentRes
-    ] = await Promise.all([
-    
-    dispatchQuery,
-    
-    supabase
-    .from('sales_adjustments')
-    .select('*')
-    
+useEffect(() => {
+  const controller = new AbortController()
+  async function load() {
+    const [dispatch, salesAdjustments] = await Promise.allSettled([
+      fetchDispatchRows(userFactory, role, true, controller.signal),
+      fetchSalesAdjustments(role, controller.signal),
     ])
-    
-    if(dispatchRes.error){
-    
-    console.log(
-    dispatchRes.error
-    )
-    
-    return
-    
+    if (controller.signal.aborted) return
+    if (dispatch.status === 'fulfilled') {
+      setEntries(dispatch.value)
+      setLoaded(true)
+    } else {
+      setLoadError(true)
     }
-    
-    setEntries(
-    factoryFilter
-    ? dispatchRes.data || []
-    : (dispatchRes.data || [])
-      .filter((item:any)=>
-      isVisibleForDemoMode(
-      item,
-      role
-      )
-      )
-    )
-    
-    const dispatchInvoices =
-    new Set(
-    (dispatchRes.data || [])
-    .map(
-    (entry:any)=>
-    entry.invoice_number
-    )
-    .filter(Boolean)
-    )
-    
-    setAdjustments(
-    factoryFilter
-    ? (adjustmentRes.data || [])
-    .filter(
-    (adjustment:any)=>
-    dispatchInvoices.has(
-    adjustment.invoice_number
-    )
-    )
-    : adjustmentRes.data || []
-    )
-    
+    if (salesAdjustments.status === 'fulfilled') {
+      setAdjustments(salesAdjustments.value)
+    } else {
+      setAdjustmentsError(true)
     }
+  }
+  void load()
+  return () => controller.abort()
+}, [role, userFactory, attempt])
 
 const values=
 (key:string)=>
@@ -242,6 +164,7 @@ e=>e[key]
 const { from, to } = period === 'custom'
   ? { from: fromDate, to: toDate }
   : monthBounds(period === 'month' ? 0 : -1)
+const invalidRange = Boolean(from && to && from > to)
 
 const periodEntries = useMemo(
   () => entries.filter(entry => isInPeriod(entry.dispatch_date, from, to)),
@@ -252,11 +175,11 @@ const customerNames = [...new Set(periodEntries.map(entry => entry.customer_name
 const transporterNames = [...new Set(periodEntries.map(entry => entry.transporter_name).filter(name => name?.trim()))]
   .sort(compareReportNames)
 
-if (customer && !customerNames.includes(customer)) {
+if (loaded && customer && !customerNames.includes(customer)) {
   setCustomer('')
 }
 
-if (transporter && !transporterNames.includes(transporter)) {
+if (loaded && transporter && !transporterNames.includes(transporter)) {
   setTransporter('')
 }
 
@@ -349,7 +272,7 @@ return true
 ])
 
 const filteredAdjustments =
-adjustments.filter(adjustment =>
+adjustmentsForFactory(adjustments, entries.filter(entry => !factory || entry.factory === factory), factory).filter(adjustment =>
   isInPeriod(adjustment.adjustment_date, from, to) &&
   (!customer || adjustment.customer_name === customer)
 )
@@ -599,619 +522,86 @@ wb,
 
 }
 return (
-    <RoleGuard
-allowedRoles={[
-'Admin',
-'accounts',
-'demo'
-]}
-allowDadiFactory
->
 
     <div className='p-4 md:p-6 space-y-6'>
     
-    <div className='flex flex-col md:flex-row justify-between gap-4'>
-    
-    <div>
-    
-    <p className='text-slate-500'>
-    Production Management
-    </p>
-    
-    <h1 className='text-4xl font-bold'>
-    Dispatch Reports
-    </h1>
-    
-    </div>
-    
-    <div className='space-y-3'>
-
-<div className='flex gap-3'>
-
-<button
-onClick={()=>
-setMode('detailed')
-}
-className={`px-5 py-3 rounded-xl transition ${
-mode==='detailed'
-?'bg-slate-900 text-white'
-:'bg-white border'
-}`}
->
-Detailed
-</button>
-
-<button
-onClick={()=>
-setMode('summary')
-}
-className={`px-5 py-3 rounded-xl transition ${
-mode==='summary'
-?'bg-slate-900 text-white'
-:'bg-white border'
-}`}
->
-Summary
-</button>
-
-</div>
-
-<div className='flex gap-3'>
-
-<button
-onClick={()=>
-setPeriod('month')
-}
-className={`px-5 py-3 rounded-xl transition ${
-period==='month'
-?'bg-blue-600 text-white'
-:'bg-white border'
-}`}
->
-This Month
-</button>
-
-<button
-onClick={()=>
-setPeriod('lastMonth')
-}
-className={`px-5 py-3 rounded-xl transition ${
-period==='lastMonth'
-?'bg-blue-600 text-white'
-:'bg-white border'
-}`}
->
-Last Month
-</button>
-
-<button
-onClick={()=>
-setPeriod('custom')
-}
-className={`px-5 py-3 rounded-xl transition ${
-period==='custom'
-?'bg-blue-600 text-white'
-:'bg-white border'
-}`}
->
-Custom Range
-</button>
-
-</div>
-
-</div>
-    
-    </div>
-    
-    <div className='bg-white rounded-3xl p-4 md:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3'>
-    
-    <input
-    placeholder='Search'
-    value={search}
-    onChange={e=>
-    setSearch(
-    e.target.value
-    )
-    }
-    className='border rounded-xl p-3'
-    />
-    
-    <select
-    value={customer}
-    onChange={e=>
-    setCustomer(
-    e.target.value
-    )
-    }
-    className='border rounded-xl p-3'
-    >
-    <option value=''>
-    All Customers
-    </option>
-    
-    {customerNames.map(
-    (v:any)=>(
-    <option
-    key={v}
-    >
-    {v}
-    </option>
-    )
-    )}
-    
-    </select>
-    
-    <select
-    value={factory}
-    onChange={e=>
-    setFactory(
-    e.target.value
-    )
-    }
-    disabled={userFactory !== ''}
-    className='border rounded-xl p-3'
-    >
-    <option value=''>
-    {userFactory || 'All Factories'}
-    </option>
-    
-    {values(
-    'factory'
-    ).map(
-    (v:any)=>(
-    <option
-    key={v}
-    >
-    {v}
-    </option>
-    )
-    )}
-    
-    </select>
-    
-    <select
-    value={bagType}
-    onChange={e=>
-    setBagType(
-    e.target.value
-    )
-    }
-    className='border rounded-xl p-3'
-    >
-    <option value=''>
-    All Bag Types
-    </option>
-    
-    {values(
-    'bag_type'
-    ).map(
-    (v:any)=>(
-    <option
-    key={v}
-    >
-    {v}
-    </option>
-    )
-    )}
-    
-    </select>
-    
-    <select
-    value={bagName}
-    onChange={e=>
-    setBagName(
-    e.target.value
-    )
-    }
-    className='border rounded-xl p-3'
-    >
-    <option value=''>
-    All Bag Names
-    </option>
-    
-    {values(
-    'bag_name'
-    ).map(
-    (v:any)=>(
-    <option
-    key={v}
-    >
-    {v}
-    </option>
-    )
-    )}
-    
-    </select>
-    
-    <select
-    value={mesh}
-    onChange={e=>
-    setMesh(
-    e.target.value
-    )
-    }
-    className='border rounded-xl p-3'
-    >
-    <option value=''>
-    All Mesh
-    </option>
-    
-    {values(
-    'mesh'
-    ).map(
-    (v:any)=>(
-    <option
-    key={v}
-    >
-    {v}
-    </option>
-    )
-    )}
-    
-    </select>
-
-    <select
-value={transporter}
-onChange={e=>
-setTransporter(
-e.target.value
-)
-}
-className='border rounded-xl p-3'
->
-
-<option value=''>
-All Transporters
-</option>
-
-{transporterNames.map(
-(v:any)=>(
-<option
-key={v}
->
-{v}
-</option>
-)
-)}
-
-</select>
-
-<select
-value={freightType}
-onChange={e=>
-setFreightType(
-e.target.value
-)
-}
-className='border rounded-xl p-3'
->
-
-<option value=''>
-All Freight Types
-</option>
-
-<option value='Advance'>
-Advance
-</option>
-
-<option value='To be Paid'>
-To be Paid
-</option>
-
-</select>
-
-    <select
-value={loadingStatus}
-onChange={e=>
-setLoadingStatus(
-e.target.value
-)
-}
-className='border rounded-xl p-3'
->
-
-<option value=''>
-All Loading Status
-</option>
-
-<option value='pending'>
-Pending
-</option>
-
-<option value='cleared'>
-Cleared
-</option>
-</select>
-    
-    
-    <input
-    type='date'
-    value={fromDate}
-    onChange={e=>
-    {
-    setFromDate(
-    e.target.value
-    )
-    setPeriod(
-    'custom'
-    )
-    }
-    }
-    className='border rounded-xl p-3'
-    />
-
-    
-    <input
-    type='date'
-    value={toDate}
-    onChange={e=>
-    {
-    setToDate(
-    e.target.value
-    )
-    setPeriod(
-    'custom'
-    )
-    }
-    }
-    className='border rounded-xl p-3'
-    />
-    
-    </div>
-    
-    <h2 className='text-xl font-bold text-slate-800 mb-2'>
-Dispatch Overview
-</h2>
-
-<div className='grid grid-cols-1 md:grid-cols-4 gap-4'>
-
-<div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-    
-    <p>
-    Total Dispatch Qty
-    </p>
-    
-    <h1 className='text-4xl font-bold mt-2'>
-    {formatMT(totalQty)}
-    </h1>
-    
-    </div>
-    
-    <div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-    
-    <p>
-    Dispatch Entries
-    </p>
-    
-    <h1 className='text-4xl font-bold mt-2'>
-    {totalEntries}
-    </h1>
-    
-    </div>
-    
-    <div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-    
-    <p>
-    Customers Served
-    </p>
-    
-    <h1 className='text-4xl font-bold mt-2'>
-    {totalCustomers}
-    </h1>
-    
-    </div>
-
-    <div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-
-<p>
-Dispatch Bags
-</p>
-
-<h1 className='text-4xl font-bold mt-2'>
-{formatBags(totalDispatchBags)}
-</h1>
-
-</div>
-
-</div>
-
-<h2 className='text-lg font-bold mt-8'>
-Freight & Loading
-</h2>
-
-<div className='grid grid-cols-1 md:grid-cols-4 gap-4'>
-
-<div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-
-<p>
-Total Freight
-</p>
-
-<h1 className='text-4xl font-bold mt-2'>
-{formatCurrency(totalFreight)}
-</h1>
-
-</div>
-
-<div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-
-<p>
-Loading Amount
-</p>
-
-<h1 className='text-4xl font-bold mt-2'>
-{formatCurrency(totalLoadingAmount)}
-</h1>
-
-</div>
-
-<div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-
-<p>
-Loading Pending
-</p>
-
-<h1 className='text-4xl font-bold mt-2'>
-{totalLoadingPending}
-</h1>
-
-</div>
-
-
-<div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-
-<p>
-Total Vasuli
-</p>
-
-<h1 className='text-3xl font-bold text-green-700'>
-{formatCurrency(totalVasuli)}
-</h1>
-
-</div>
-
-</div>
-
-
-<h2 className='text-lg font-bold mt-8'>
-Sales Summary
-</h2>
-
-<div className='grid grid-cols-1 md:grid-cols-5 gap-4'>
-
-<div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-
-<p>
-Gross Sales
-</p>
-
-<h1 className='text-3xl font-bold text-blue-600'>
-{formatCurrency(totalSales)}
-</h1>
-
-</div>
-
-<div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-
-<p>
-Credit Notes
-</p>
-
-<h1 className='text-3xl font-bold text-red-600'>
-{formatCurrency(totalCreditNotes)}
-</h1>
-
-</div>
-
-<div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-
-<p>
-Debit Notes
-</p>
-
-<h1 className='text-3xl font-bold text-green-600'>
-{formatCurrency(totalDebitNotes)}
-</h1>
-
-</div>
-
-<div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-
-<p>
-Net Adjustment
-</p>
-
-<h1 className='text-4xl font-bold mt-2'>
-{formatCurrency(netAdjustment)}
-</h1>
-
-</div>
-
-<div className='bg-white p-6 rounded-3xl shadow-sm border min-h-[140px] flex flex-col justify-center'>
-
-<p>
-Net Sales
-</p>
-
-<h1 className='text-3xl font-bold text-purple-700'>
-{formatCurrency(netSales)}
-</h1>
-
-</div>
-
-</div>
-
-
-
-
-    <div className='flex flex-col md:flex-row justify-between gap-3'>
-    
-    {mode==='summary' &&
-    
-    <select
-    value={summaryBy}
-    onChange={e=>
-    setSummaryBy(
-    e.target.value
-    )
-    }
-    className='border rounded-xl p-3'
-    >
-    
-    <option value='customer'>
-    Customer
-    </option>
-    
-    <option value='factory'>
-    Factory
-    </option>
-    
-    <option value='bag_type'>
-    Bag Type
-    </option>
-    
-    <option value='bag_name'>
-    Bag Name
-    </option>
-    
-    <option value='mesh'>
-    Mesh
-    </option>
-    
-    <option value='vehicle'>
-    Vehicle
-    </option>
-    <option value='transporter'>
-Transporter
-</option>
-
-<option value='freight_type'>
-Freight Type
-</option>
-    
-    </select>
-    
-    }
-    
-    <button
-    onClick={()=>
-    exportExcel(
-    mode==='detailed'
-    ?filtered
-    :summary,
-    'dispatch-report'
-    )
-    }
-    className='bg-slate-900 text-white px-5 py-3 rounded-xl'
-    >
-    Export Excel
+    <PageHeader eyebrow="Dispatch" title="Dispatch Reports" actions={<><ReportModeSwitch mode={mode} onChange={setMode} /><ExcelButton disabled={!loaded || loadError || adjustmentsError || invalidRange} onClick={() => exportExcel(mode === 'detailed' ? filtered : summary, 'dispatch-report')} /></>} />
+{(loadError || adjustmentsError) && <ReportReadFailure
+  message={loadError ? 'Could not load all dispatch records.' : 'Could not load all sales adjustments. Net sales and Excel export are unavailable.'}
+  onRetry={retry} />}
+<ReportFilters onReset={() => { setSearch(''); setCustomer(''); setFactory(userFactory); setTransporter(''); setBagType(''); setBagName(''); setMesh(''); setFreightType(''); setVehicle(''); setLoadingStatus(''); setFromDate(''); setToDate(''); setPeriod('month') }} revealAdvanced={Boolean(transporter || bagType || bagName || mesh || freightType || vehicle || loadingStatus)} advanced={<>
+  <ReportSelect label="Transporter" value={transporter} onChange={setTransporter} options={transporterNames} all="All transporters" />
+  <ReportSelect label="Bag type" value={bagType} onChange={setBagType} options={values('bag_type')} all="All bag types" />
+  <ReportSelect label="Bag name" value={bagName} onChange={setBagName} options={values('bag_name')} all="All bag names" />
+  <ReportSelect label="Mesh" value={mesh} onChange={setMesh} options={values('mesh')} all="All meshes" />
+  <ReportSelect label="Freight type" value={freightType} onChange={setFreightType} options={['Advance', 'To be Paid']} all="All freight types" />
+  <ReportSelect label="Vehicle" value={vehicle} onChange={setVehicle} options={values('vehicle_no')} all="All vehicles" />
+  <FormField label="Loading status"><select value={loadingStatus} onChange={event => setLoadingStatus(event.target.value)}>
+    <option value="">All statuses</option><option value="pending">Pending</option><option value="cleared">Cleared</option>
+  </select></FormField>
+</>}>
+  <FormField label="Search"><input type="search" value={search} onChange={event => setSearch(event.target.value)} /></FormField>
+  <ReportSelect label="Customer" value={customer} onChange={setCustomer} options={customerNames} all="All customers" />
+  <ReportSelect label="Factory" value={factory} onChange={setFactory} disabled={Boolean(userFactory)}
+    options={userFactory ? [userFactory] : values('factory')} all="All factories" />
+  <ReportDates period={period} from={fromDate} to={toDate} onPeriod={setPeriod}
+    onFrom={value => { setFromDate(value); setPeriod('custom') }}
+    onTo={value => { setToDate(value); setPeriod('custom') }} />
+</ReportFilters>
+<MetricStrip status={loadError || invalidRange ? 'unavailable' : loaded ? 'ready' : 'loading'} items={[
+  { label: "Dispatch quantity", value: formatMT(totalQty) },
+  { label: "Dispatch bags", value: formatBags(totalDispatchBags) },
+  { label: "Dispatch entries", value: formatBags(totalEntries) },
+  { label: "Net sales", value: loadError || adjustmentsError ? "—" : formatCurrency(netSales) },
+]} />
+<details className="erp-breakdown"><summary>Freight, Loading and Sales Breakdown</summary>
+  <div className="erp-breakdown-groups">
+    {[
+      { title: 'Dispatch & Loading', items: [
+        { label: 'Customers served', value: formatBags(totalCustomers) },
+        { label: 'Loading amount', value: formatCurrency(totalLoadingAmount) },
+        { label: 'Loading pending', value: formatBags(totalLoadingPending) },
+      ] },
+      { title: 'Freight & Sales', items: [
+        { label: 'Total freight', value: formatCurrency(totalFreight) },
+        { label: 'Total vasuli', value: formatCurrency(totalVasuli) },
+        { label: 'Gross sales', value: formatCurrency(totalSales) },
+      ] },
+      { title: 'Sales Adjustments', items: [
+        { label: 'Credit notes', value: adjustmentsError ? '—' : formatCurrency(totalCreditNotes) },
+        { label: 'Debit notes', value: adjustmentsError ? '—' : formatCurrency(totalDebitNotes) },
+        { label: 'Net adjustment', value: adjustmentsError ? '—' : formatCurrency(netAdjustment) },
+      ] },
+    ].map(({ title, items }) => (
+      <section className="erp-breakdown-group" key={title}>
+        <h2>{title}</h2>
+        <MetricStrip label={title} status={loadError || invalidRange ? 'unavailable' : loaded ? 'ready' : 'loading'} items={items} />
+      </section>
+    ))}
+  </div>
+</details>
+<RecordResults label={mode === 'summary' ? 'Dispatch groups' : 'Dispatch records'} loading={!loaded && !loadError} unavailable={loadError || invalidRange}
+  records={mode === 'summary' ? summary.map(row => ({
+    key: row === missingTransporter ? 'missing-transporter' : 'group:' + row.name,
+    title: row.name || 'Uncategorised',
+    primary: [['Dispatch quantity', formatMT(row.qty)], ['Bags', formatBags(row.bags)]],
+    details: [['Freight', formatCurrency(row.freight)], ['Vasuli', formatCurrency(row.vasuli)]],
+  })) : financialYearGroups.flatMap(year => year.months.flatMap(month => month.items.map(dispatchRecord)))}
+  controls={mode === 'summary' && <>
+    <FormField label="Group by"><select value={summaryBy} onChange={event => setSummaryBy(event.target.value)}>
+      {Object.entries({customer:'Customer',factory:'Factory',bag_type:'Bag Type',bag_name:'Bag Name',mesh:'Mesh',vehicle:'Vehicle',transporter:'Transporter',freight_type:'Freight Type'}).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+    </select></FormField>
+    <FormField label="Sort mobile records" className="erp-mobile-sort"><select value={sort.column} onChange={event => changeSort(event.target.value as keyof DispatchSummaryRow)}>
+      {summaryColumns.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+    </select></FormField>
+    <button type="button" className="erp-btn-secondary erp-mobile-sort" onClick={() => changeSort(sort.column)}>
+      {sort.direction === 'ascending' ? 'Ascending' : 'Descending'}
     </button>
-    
-    </div>
-    
+  </>}>
+    {() => <>
     {mode==='summary' &&
     
-    <div className='bg-white rounded-3xl p-4 md:p-6 overflow-x-auto'>
+    <div className='bg-white rounded-3xl p-4 md:p-6 erp-report-table'>
     
     <table className='min-w-[700px] w-full text-sm'>
     
@@ -1278,7 +668,7 @@ Freight Type
     
     {mode==='detailed' &&
     
-    <div className='bg-white rounded-3xl overflow-x-auto'>
+    <div className='bg-white rounded-3xl erp-report-table'>
     
     <table className='min-w-[2600px] w-full text-sm'>
     
@@ -1494,8 +884,9 @@ e.loading_pending
     
     }
     
+    </>}
+</RecordResults>
     </div>
-    </RoleGuard>
     
     )
     

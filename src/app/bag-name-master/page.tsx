@@ -1,4 +1,7 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+
+import { FormField, PageHeader } from '@/components/erp-ui'
 
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
@@ -43,15 +46,15 @@ export default function BagNameMasterPage(){
       ) || ''
 
     const { data,error } =
-      await supabase
+      await readComplete(() => supabase
         .from('bag_name_master')
-        .select('*')
+        .select("*", { count: 'exact' })
         .order(
           'bag_name',
           {
             ascending:true
           }
-        )
+        ).order('id'), row => row.id)
 
     if(error){
 
@@ -245,17 +248,7 @@ export default function BagNameMasterPage(){
 
         <div className="max-w-7xl mx-auto">
 
-          <div className="mb-6">
-
-            <p className="text-slate-500 text-sm">
-              Production Management
-            </p>
-
-            <h1 className="text-4xl font-bold text-slate-900 mt-2">
-              Bag Name Master
-            </h1>
-
-          </div>
+          <PageHeader eyebrow="Master data" title="Bag Name Master" description="Manage the bag names offered in Production Entry." />
 
           <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 mb-6">
 
@@ -265,7 +258,7 @@ export default function BagNameMasterPage(){
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-              <input
+              <FormField label="Bag name"><input
                 type="text"
                 placeholder="Bag Name"
                 value={bagName}
@@ -275,22 +268,14 @@ export default function BagNameMasterPage(){
                   )
                 }
                 className="border border-slate-200 rounded-2xl p-3"
-              />
+              /></FormField>
 
             </div>
 
             <button
               onClick={saveBag}
               disabled={loading}
-              className="
-                mt-4
-                px-6
-                py-3
-                bg-slate-900
-                text-white
-                rounded-2xl
-                hover:bg-slate-800
-              "
+              className="erp-btn-primary mt-4"
             >
               {
                 loading
@@ -301,7 +286,7 @@ export default function BagNameMasterPage(){
 
           </div>
 
-          <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 overflow-x-auto">
+          <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 erp-report-table">
 
             <table className="min-w-full">
 
@@ -399,7 +384,7 @@ function BagRow({
 
         {isEditing ? (
 
-          <input
+          <FormField label="Bag name"><input
             type="text"
             value={bagName}
             onChange={(e)=>
@@ -408,7 +393,7 @@ function BagRow({
               )
             }
             className="border rounded-xl p-2 w-full"
-          />
+          /></FormField>
 
         ) : (
 
@@ -434,13 +419,7 @@ function BagRow({
                 bagName
               )
             }
-            className="
-              px-3 py-2
-              bg-green-600
-              text-white
-              rounded-xl
-              mr-2
-            "
+            className="erp-btn-primary mr-2"
           >
             Save
           </button>
@@ -453,13 +432,7 @@ function BagRow({
                 item.id
               )
             }
-            className="
-              px-3 py-2
-              bg-blue-600
-              text-white
-              rounded-xl
-              mr-2
-            "
+            className="erp-btn-secondary mr-2"
           >
             Edit
           </button>
@@ -471,7 +444,7 @@ function BagRow({
             type="button"
             onClick={toggleProductionAvailability}
             disabled={savingVisibility}
-            className="mr-2 rounded-xl border border-slate-300 px-3 py-2 text-slate-800 disabled:opacity-50"
+            className="erp-btn-secondary mr-2"
           >
             {hiddenFromProduction ? 'Show in Production Entry' : 'Hide from Production Entry'}
           </button>
@@ -483,12 +456,7 @@ function BagRow({
               item.id
             )
           }
-          className="
-            px-3 py-2
-            bg-red-600
-            text-white
-            rounded-xl
-          "
+          className="erp-btn-danger"
         >
           Delete
         </button>

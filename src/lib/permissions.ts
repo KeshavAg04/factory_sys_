@@ -28,6 +28,19 @@ export function isDemoFactory(
   )
 }
 
+export function canAccessProduction(role: string) {
+  return role === 'Admin' || role === 'production' || isDemoRole(role)
+}
+
+export function canAccessDispatch(role: string, factory: string) {
+  return role === 'Admin' || role === 'accounts' || isDemoRole(role) ||
+    (role === 'production' && isDadiFactory(factory))
+}
+
+export function isMobileDevice(userAgent: string) {
+  return /Android|iPhone|iPad|iPod|Opera Mini|IEMobile/i.test(userAgent)
+}
+
 export function isVisibleForDemoMode<T extends {
   factory?: string | null
   factory_name?: string | null

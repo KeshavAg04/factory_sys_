@@ -1,5 +1,12 @@
 'use client'
 
+import { RecordResults } from '@/components/record-results'
+import { adjustmentRecord } from '@/lib/record-display'
+
+import { FormField, MetricStrip, PageHeader, type TotalsStatus } from '@/components/erp-ui'
+import { ExcelButton, ReportDates, ReportFilters, ReportReadFailure, ReportSelect, type ReportPeriod } from '@/components/report-controls'
+import { fetchComplete } from '@/lib/complete-read'
+
 import {
 Fragment,
 useEffect,
@@ -22,11 +29,21 @@ formatDateDisplay,
 
 import RoleGuard
 from '@/components/RoleGuard'
+import { monthBounds } from '@/lib/productionReporting'
+import { inRange } from '@/lib/dashboard'
 
-export default function CreditDebitReportsPage(){
+export default function CreditDebitReportsPage() {
+  return <RoleGuard allowedRoles={['Admin', 'accounts', 'demo']} allowDadiFactory>
+    {profile => <CreditDebitReport userFactory={profile.factory || ''} />}
+  </RoleGuard>
+}
+
+function CreditDebitReport({ userFactory }: { userFactory: string }) {
 
 const [entries,setEntries] =
 useState<any[]>([])
+const [status, setStatus] = useState<TotalsStatus>('loading')
+const [attempt, setAttempt] = useState(0)
 
 const [search,setSearch] =
 useState('')
@@ -44,100 +61,35 @@ const [toDate,setToDate] =
 useState('')
 
 const [period,setPeriod] =
-useState('month')
-
-const [userFactory,setUserFactory] =
-useState('')
+useState<ReportPeriod>('month')
 
 const [expandedFinancialYears,setExpandedFinancialYears] =
 useState<Record<string,boolean>>({})
 
-useEffect(()=>{
+useEffect(() => {
+  const controller = new AbortController()
 
-const factory =
-localStorage.getItem(
-'userFactory'
-) || ''
+  async function loadEntries() {
+    try {
+      const [invoices, adjustments] = await Promise.all([
+        userFactory ? fetchComplete(() => supabase.from('dispatch_entries').select('id,invoice_number', { count: 'exact' })
+          .eq('factory', userFactory).order('id'), row => row.id, controller.signal) : [],
+        fetchComplete(() => supabase.from('sales_adjustments').select('*', { count: 'exact' })
+          .order('adjustment_date', { ascending: false }).order('id'), row => row.id, controller.signal),
+      ])
+      if (!controller.signal.aborted) {
+        const allowedInvoices = new Set(invoices.map(row => row.invoice_number).filter(Boolean))
+        setEntries(userFactory ? adjustments.filter(row => allowedInvoices.has(row.invoice_number)) : adjustments)
+        setStatus('ready')
+      }
+    } catch {
+      if (!controller.signal.aborted) setStatus('unavailable')
+    }
+  }
 
-setUserFactory(
-factory
-)
-
-loadEntries(
-factory
-)
-
-},[])
-
-async function loadEntries(
-factoryFilter = userFactory
-){
-
-let allowedInvoices:string[] = []
-
-if(factoryFilter){
-
-const {data:dispatchData} =
-await supabase
-.from(
-'dispatch_entries'
-)
-.select(
-'invoice_number'
-)
-.eq(
-'factory',
-factoryFilter
-)
-
-allowedInvoices =
-[
-...new Set(
-(dispatchData || [])
-.map(
-(entry:any)=>
-entry.invoice_number
-)
-.filter(Boolean)
-)
-] as string[]
-
-}
-
-const {data,error} =
-await supabase
-.from(
-'sales_adjustments'
-)
-.select('*')
-.order(
-'adjustment_date',
-{
-ascending:false
-}
-)
-
-if(error){
-
-console.log(error)
-
-return
-
-}
-
-setEntries(
-factoryFilter
-? (data || [])
-.filter(
-(entry:any)=>
-allowedInvoices.includes(
-entry.invoice_number
-)
-)
-: data || []
-)
-
-}
+  void loadEntries()
+  return () => controller.abort()
+}, [userFactory, attempt])
 
 const values =
 (key:string)=>
@@ -152,46 +104,13 @@ e=>e[key]
 )
 ]
 
+const { from, to } = period === 'custom' ? { from: fromDate, to: toDate } : monthBounds(period === 'lastMonth' ? -1 : 0)
+const invalidRange = Boolean(from && to && from > to)
+
 const filtered =
 useMemo(
 ()=>entries.filter(e=>{
-
-const entryDate =
-new Date(
-e.adjustment_date
-)
-
-const now =
-new Date()
-
-if(period==='month'){
-
- if(
- entryDate.getMonth()!==now.getMonth() ||
- entryDate.getFullYear()!==now.getFullYear()
- ){
-  return false
- }
-
-}
-
-if(period==='lastMonth'){
-
- const lastMonth =
- new Date()
-
- lastMonth.setMonth(
- now.getMonth()-1
- )
-
- if(
- entryDate.getMonth()!==lastMonth.getMonth() ||
- entryDate.getFullYear()!==lastMonth.getFullYear()
- ){
-  return false
- }
-
-}
+if (!inRange(e.adjustment_date, { from, to })) return false
 
 if(
 search &&
@@ -215,22 +134,6 @@ e.adjustment_type !== type
 )
 return false
 
-if(period==='custom'){
-
-if(
-fromDate &&
-e.adjustment_date < fromDate
-)
-return false
-
-if(
-toDate &&
-e.adjustment_date > toDate
-)
-return false
-
-}
-
 return true
 
 }),
@@ -239,9 +142,8 @@ entries,
 search,
 customer,
 type,
-fromDate,
-toDate,
-period
+from,
+to
 ]
 )
 
@@ -367,256 +269,28 @@ function exportExcel(
     
     return (
     
-    <RoleGuard
-    allowedRoles={[
-    'Admin',
-    'accounts',
-    'demo'
-    ]}
-    allowDadiFactory
-    >
     
     <div className='p-4 md:p-6 space-y-6'>
     
-    <div className='flex flex-col md:flex-row justify-between items-start gap-4'>
-    
-    <div>
-    
-    <p className='text-slate-500'>
-    Dispatch Management
-    </p>
-    
-    <h1 className='text-4xl font-bold'>
-    Credit / Debit Reports
-    </h1>
-    
-    </div>
-
-    <div className='flex gap-3'>
-
-    <button
-    onClick={()=>
-    setPeriod('month')
-    }
-    className={`px-5 py-3 rounded-xl transition ${
-    period==='month'
-    ?'bg-blue-600 text-white'
-    :'bg-white border'
-    }`}
-    >
-    This Month
-    </button>
-
-    <button
-    onClick={()=>
-    setPeriod('lastMonth')
-    }
-    className={`px-5 py-3 rounded-xl transition ${
-    period==='lastMonth'
-    ?'bg-blue-600 text-white'
-    :'bg-white border'
-    }`}
-    >
-    Last Month
-    </button>
-
-    <button
-    onClick={()=>
-    setPeriod('custom')
-    }
-    className={`px-5 py-3 rounded-xl transition ${
-    period==='custom'
-    ?'bg-blue-600 text-white'
-    :'bg-white border'
-    }`}
-    >
-    Custom Range
-    </button>
-
-    </div>
-    
-    </div>
-    
-    <div className='bg-white rounded-3xl p-4 md:p-6 grid grid-cols-1 md:grid-cols-5 gap-3'>
-    
-    <input
-    placeholder='Search'
-    value={search}
-    onChange={e=>
-    setSearch(
-    e.target.value
-    )
-    }
-    className='border rounded-xl p-3'
-    />
-    
-    <select
-    value={customer}
-    onChange={e=>
-    setCustomer(
-    e.target.value
-    )
-    }
-    className='border rounded-xl p-3'
-    >
-    
-    <option value=''>
-    All Customers
-    </option>
-    
-    {values(
-    'customer_name'
-    ).map(
-    (v:any)=>(
-    <option
-    key={v}
-    >
-    {v}
-    </option>
-    )
-    )}
-    
-    </select>
-    
-    <div className='border rounded-xl p-1 grid grid-cols-3 gap-1'>
-    {[
-    {
-    label:'All',
-    value:''
-    },
-    {
-    label:'Credit',
-    value:'Credit Note'
-    },
-    {
-    label:'Debit',
-    value:'Debit Note'
-    }
-    ].map(
-    option=>(
-    <button
-    key={option.label}
-    type='button'
-    onClick={()=>
-    setType(
-    option.value
-    )
-    }
-    className={`rounded-lg px-2 py-2 text-sm font-semibold transition ${
-    type === option.value
-    ? 'bg-slate-900 text-white'
-    : 'text-slate-600 hover:bg-slate-100'
-    }`}
-    >
-    {option.label}
-    </button>
-    )
-    )}
-    </div>
-    
-    <input
-    type='date'
-    value={fromDate}
-    onChange={e=>
-    {
-    setFromDate(
-    e.target.value
-    )
-    setPeriod(
-    'custom'
-    )
-    }
-    }
-    className='border rounded-xl p-3'
-    />
-    
-    <input
-    type='date'
-    value={toDate}
-    onChange={e=>
-    {
-    setToDate(
-    e.target.value
-    )
-    setPeriod(
-    'custom'
-    )
-    }
-    }
-    className='border rounded-xl p-3'
-    />
-    
-    </div>
-    
-    <div className='grid grid-cols-1 md:grid-cols-4 gap-4'>
-    
-    <div className='bg-white p-6 rounded-3xl'>
-    
-    <p>
-    Credit Notes
-    </p>
-    
-    <h1 className='text-3xl font-bold text-red-600'>
-    {formatCurrency(totalCreditNotes)}
-    </h1>
-    
-    </div>
-    
-    <div className='bg-white p-6 rounded-3xl'>
-    
-    <p>
-    Debit Notes
-    </p>
-    
-    <h1 className='text-3xl font-bold text-green-600'>
-    {formatCurrency(totalDebitNotes)}
-    </h1>
-    
-    </div>
-    
-    <div className='bg-white p-6 rounded-3xl'>
-    
-    <p>
-    Net Adjustment
-    </p>
-    
-    <h1 className='text-3xl font-bold'>
-    {formatCurrency(netAdjustment)}
-    </h1>
-    
-    </div>
-    
-    <div className='bg-white p-6 rounded-3xl'>
-    
-    <p>
-    Total Entries
-    </p>
-    
-    <h1 className='text-3xl font-bold'>
-    {totalEntries}
-    </h1>
-    
-    </div>
-    
-    </div>
-    
-    <div className='flex justify-end'>
-    
-    <button
-    onClick={()=>
-    exportExcel(
-    filtered,
-    'credit-debit-report'
-    )
-    }
-    className='bg-slate-900 text-white px-5 py-3 rounded-xl'
-    >
-    Export Excel
-    </button>
-    
-    </div>
-
-    <div className='bg-white rounded-3xl overflow-x-auto'>
+    <PageHeader eyebrow="Sales adjustments" title="Credit / Debit Reports"
+      actions={<ExcelButton disabled={status !== 'ready' || invalidRange} onClick={() => exportExcel(filtered, 'credit-debit-report')} />} />
+    {status === 'unavailable' && <ReportReadFailure message="Could not load all credit and debit records."
+      onRetry={() => { setStatus('loading'); setAttempt(value => value + 1) }} />}
+    <ReportFilters onReset={() => { setSearch(''); setCustomer(''); setType(''); setFromDate(''); setToDate(''); setPeriod('month') }}>
+      <FormField label="Search"><input type="search" value={search} onChange={event => setSearch(event.target.value)} /></FormField>
+      <ReportSelect label="Customer" value={customer} onChange={setCustomer} options={values('customer_name')} all="All customers" />
+      <ReportSelect label="Note type" value={type} onChange={setType} options={['Credit Note', 'Debit Note']} all="All notes" />
+      <ReportDates period={period} from={fromDate} to={toDate} onPeriod={setPeriod}
+        onFrom={value => { setFromDate(value); setPeriod('custom') }} onTo={value => { setToDate(value); setPeriod('custom') }} />
+    </ReportFilters>
+    <MetricStrip status={invalidRange ? 'unavailable' : status} items={[
+  { label: "Credit notes", value: formatCurrency(totalCreditNotes) },
+  { label: "Debit notes", value: formatCurrency(totalDebitNotes) },
+  { label: "Net adjustment", value: formatCurrency(netAdjustment) },
+  { label: "Total entries", value: totalEntries },
+]} />
+<RecordResults label="Adjustment records" count={filtered.length} loading={status === 'loading'} unavailable={status === 'unavailable' || invalidRange} records={financialYearGroups.flatMap(year => year.months.flatMap(month => month.items)).map(row => adjustmentRecord(row))}>
+<div className='bg-white rounded-3xl erp-report-table'>
 
 <table className='min-w-[1200px] w-full text-sm'>
 
@@ -762,10 +436,10 @@ className='border-b'
 </table>
 
 </div>
+</RecordResults>
 
 </div>
 
-</RoleGuard>
 
 )
 

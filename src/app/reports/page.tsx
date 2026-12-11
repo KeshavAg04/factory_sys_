@@ -1,8 +1,13 @@
 'use client'
 
+import { RecordResults } from '@/components/record-results'
+import { productionRecord } from '@/lib/record-display'
+
+import { FormField, MetricStrip, PageHeader } from '@/components/erp-ui'
+import { ExcelButton, ReportDates, ReportFilters, ReportModeSwitch, ReportReadFailure, ReportSelect, type ReportPeriod } from '@/components/report-controls'
+import { readReportLinkFilters } from '@/lib/dashboard'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import * as XLSX from 'xlsx'
-import { supabase } from '@/lib/supabase'
 import {
 groupByFinancialYearAndMonth
 } from '@/lib/financialYear'
@@ -13,6 +18,7 @@ monthBounds,
 productionTons,
 sumProductionQuantity,
 sumProductionTons,
+type ProductionEntry,
 } from '@/lib/productionReporting'
 import {
 formatBags,
@@ -33,89 +39,62 @@ const summaryColumns = [
 ] as const
 
 type ProductionSummaryRow = {
-  name: string
+  name: string | null | undefined
   qty: number
   tons: number
   amount: number
 }
 
-export default function ReportsPage(){
-const [entries,setEntries]=useState<any[]>([])
+export default function ReportsPage() {
+  return <RoleGuard allowedRoles={['Admin', 'production', 'demo']}>
+    {profile => <ProductionReport role={profile.role || ''} userFactory={profile.factory || ''} />}
+  </RoleGuard>
+}
+
+function ProductionReport({ role, userFactory }: { role: string; userFactory: string }) {
+const [query] = useState(readReportLinkFilters)
+const [entries,setEntries]=useState<ProductionEntry[]>([])
 const [mode,setMode]=useState<'detailed'|'summary'>('detailed')
 const [summaryBy,setSummaryBy]=useState('bag_name')
 const { sort, changeSort } = useReportSummarySort<Exclude<keyof ProductionSummaryRow, 'name'>>()
 const [search,setSearch]=useState('')
-const [factory,setFactory]=useState('')
-const [machine,setMachine]=useState('')
-const [labour,setLabour]=useState('')
+const [factory,setFactory]=useState(userFactory || query.get('factory') || '')
+const [machine,setMachine]=useState(query.get('machine') || '')
+const [labour,setLabour]=useState(query.get('labour') || '')
 const [shift,setShift]=useState('')
 const [mesh,setMesh]=useState('')
 const [bagType,setBagType]=useState('')
-const [bagName,setBagName]=useState('')
-const [fromDate,setFromDate]=useState('')
-const [toDate,setToDate]=useState('')
-const [period,setPeriod]=useState('month')
-const [userFactory,setUserFactory] =
-useState('')
+const [bagName,setBagName]=useState(query.get('bagName') || '')
+const [period,setPeriod]=useState<ReportPeriod>(query.get('period') === 'custom' ? 'custom' : 'month')
+const [fromDate,setFromDate]=useState(period === 'custom' ? query.get('from') || '' : '')
+const [toDate,setToDate]=useState(period === 'custom' ? query.get('to') || '' : '')
+const [labourExact, setLabourExact] = useState(Boolean(query.get('labour')))
+const [loadError, setLoadError] = useState(false)
+const [loaded, setLoaded] = useState(false)
+const [attempt, setAttempt] = useState(0)
+const retry = () => { setLoaded(false); setLoadError(false); setAttempt(value => value + 1) }
 const [expandedFinancialYears,setExpandedFinancialYears] =
 useState<Record<string,boolean>>({})
 
-useEffect(()=>{
-
-  async function init(){
-
-    const {
-      data:{user}
-    } =
-    await supabase.auth.getUser()
-
-    if(!user){
-      return
+useEffect(() => {
+  const controller = new AbortController()
+  async function load() {
+    try {
+      const data = await fetchProductionEntries(userFactory, role, true, controller.signal)
+      if (!controller.signal.aborted) setEntries(data)
+    } catch {
+      if (!controller.signal.aborted) setLoadError(true)
+    } finally {
+      if (!controller.signal.aborted) setLoaded(true)
     }
-
-    const {data:profile} =
-    await supabase
-    .from('profiles')
-    .select('factory')
-    .eq('id',user.id)
-    .single()
-
-    const factory =
-    profile?.factory || ''
-
-    localStorage.setItem(
-    'userFactory',
-    factory
-    )
-  
-    setUserFactory(factory)
-  
-    loadEntries(factory)
-
   }
+  void load()
+  return () => controller.abort()
+}, [role, userFactory, attempt])
 
-  init()
-  
-  },[])
+const invalidRange = period === 'custom' && Boolean(fromDate && toDate && fromDate > toDate)
 
-  async function loadEntries(
-    factoryFilter=''
-    ){
- try{
- const data =
- await fetchProductionEntries(
- factoryFilter
- )
-
-setEntries(
-data
-)
- }catch(error){
- console.log(error)
- }
-}
-
-const values=(key:string)=>[...new Set(entries.map(e=>e[key]).filter(Boolean))]
+const values = (key: keyof ProductionEntry) => [...new Set(entries.map(entry => entry[key]).filter((value): value is string => typeof value === 'string' && Boolean(value)))]
 
 const periodEntries=useMemo(()=>{
  const bounds =
@@ -142,7 +121,7 @@ const filtered=useMemo(()=>periodEntries.filter(e=>{
     if(search && !JSON.stringify(e).toLowerCase().includes(search.toLowerCase())) return false
     if(factory && e.factory!==factory) return false
     if(machine && e.machine!==machine) return false
-    if(labour && !(e.labour_name||'').toLowerCase().includes(labour.toLowerCase())) return false
+    if(labour && (labourExact ? e.labour_name !== labour : !(e.labour_name||'').toLowerCase().includes(labour.toLowerCase()))) return false
     if(shift && e.shift!==shift) return false
     if(mesh && e.mesh!==mesh) return false
     if(bagType && e.bag_type!==bagType) return false
@@ -156,6 +135,7 @@ const filtered=useMemo(()=>periodEntries.filter(e=>{
     factory,
     machine,
     labour,
+    labourExact,
     shift,
     mesh,
     bagType,
@@ -186,7 +166,7 @@ return expandedFinancialYears[key] ?? true
 }
 
 const summary = sortReportSummary(Object.values(filtered.reduce<Record<string, ProductionSummaryRow>>((acc,e)=>{
- let key=''
+ let key: string | null | undefined
  switch(summaryBy){
  case 'bag_type': key=e.bag_type; break
  case 'bag_type_name': key=`${e.bag_type}-${e.bag_name}`; break
@@ -198,10 +178,11 @@ const summary = sortReportSummary(Object.values(filtered.reduce<Record<string, P
  case 'mesh': key=e.mesh; break
  default:key=e.bag_name
  }
- if(!acc[key]) acc[key]={name:key,qty:0,tons:0,amount:0}
- acc[key].qty+=Number(e.quantity||0)
- acc[key].tons+=productionTons(e)
- acc[key].amount+=Number(e.amount||0)
+ const group = String(key)
+ const row = acc[group] ??= { name:key,qty:0,tons:0,amount:0 }
+ row.qty+=Number(e.quantity||0)
+ row.tons+=productionTons(e)
+ row.amount+=Number(e.amount||0)
  return acc
 },Object.create(null))), sort)
 
@@ -295,146 +276,61 @@ function exportExcel(
     }
 
 return <div className='p-4 md:p-6 space-y-6'>
-<RoleGuard
-allowedRoles={[
-'Admin',
-'production',
-'demo'
-]}
->
-<div className='flex flex-col md:flex-row justify-between gap-4'>
-<div><p className='text-slate-500'>Production Management</p><h1 className='text-4xl font-bold'>Reports</h1></div>
-<div className='space-y-3'>
+<PageHeader eyebrow="Production" title="Production Reports" actions={<><ReportModeSwitch mode={mode} onChange={setMode} /><ExcelButton disabled={!loaded || loadError || invalidRange} onClick={() => exportExcel(mode === 'detailed' ? filtered : summary, mode)} /></>} />
+{loadError && <ReportReadFailure message="Could not load all production entries." onRetry={retry} />}
+<ReportFilters onReset={() => { setSearch(''); setLabour(''); setLabourExact(false); setFactory(userFactory); setMachine(''); setShift(''); setMesh(''); setBagType(''); setBagName(''); setFromDate(''); setToDate(''); setPeriod('month') }} revealAdvanced={Boolean(machine || shift || mesh || bagType || bagName)} advanced={<>
+  <ReportSelect label="Machine" value={machine} onChange={setMachine} options={values('machine')} all="All machines" />
+  <ReportSelect label="Shift" value={shift} onChange={setShift} options={['Day', 'Night']} all="All shifts" />
+  <ReportSelect label="Mesh" value={mesh} onChange={setMesh} options={values('mesh')} all="All meshes" />
+  <ReportSelect label="Bag type" value={bagType} onChange={setBagType} options={values('bag_type')} all="All bag types" />
+  <ReportSelect label="Bag name" value={bagName} onChange={setBagName} options={values('bag_name')} all="All bag names" />
+</>}>
+  <FormField label="Search"><input type="search" value={search} onChange={event => setSearch(event.target.value)} /></FormField>
+  <FormField label="Labour"><input list="labours" value={labour} onChange={event => { setLabour(event.target.value); setLabourExact(false) }} /></FormField>
+  <datalist id="labours">{labourNames.map(name => <option key={name} value={name ?? ''} />)}</datalist>
+  <ReportSelect label="Factory" value={userFactory || factory} onChange={setFactory} options={userFactory ? [userFactory] : values('factory')} all="All factories" disabled={Boolean(userFactory)} />
+  <ReportDates period={period} from={fromDate} to={toDate} onPeriod={value => {
+    setPeriod(value)
+    if (value !== 'custom') {
+      const bounds = monthBounds(value === 'month' ? 0 : -1)
+      setFromDate(bounds.from)
+      setToDate(bounds.to)
+    }
+  }} onFrom={value => { setFromDate(value); setPeriod('custom') }} onTo={value => { setToDate(value); setPeriod('custom') }} />
+</ReportFilters>
 
-  <div className='flex gap-3'>
-
-    <button
-      onClick={()=>setMode('detailed')}
-      className={`px-5 py-3 rounded-xl transition ${
-        mode==='detailed'
-        ?'bg-slate-900 text-white'
-        :'bg-white border'
-      }`}
-    >
-      Detailed
+<MetricStrip status={loadError || invalidRange ? 'unavailable' : loaded ? 'ready' : 'loading'} items={[
+  { label: "Total bags", value: formatBags(totalQty) },
+  { label: "Goods produced", value: formatMT(totalMt) },
+  { label: "Total amount", value: formatCurrency(totalAmount) },
+  { label: "Production entries", value: formatBags(totalEntries) },
+]} />
+<RecordResults label={mode === 'summary' ? 'Production groups' : 'Production records'} loading={!loaded} unavailable={loadError || invalidRange}
+  records={mode === 'summary' ? summary.map(row => ({
+    key: String(row.name),
+    title: row.name || 'Uncategorised',
+    primary: [['Bags', formatBags(row.qty)], ['Goods', formatMT(row.tons)], ['Amount', formatCurrency(row.amount)]],
+  })) : financialYearGroups.flatMap(year => year.months.flatMap(month => month.items.map(productionRecord)))}
+  controls={mode === 'summary' && <>
+<FormField label="Group by">
+    <select value={summaryBy} onChange={event => setSummaryBy(event.target.value)}>
+      <option value="bag_name">Bag Name</option><option value="bag_type">Bag Type</option>
+      <option value="bag_type_name">Bag+Name</option><option value="bag_mesh">Bag+Mesh</option>
+      <option value="labour">Labour</option><option value="machine">Machine</option>
+      {!userFactory && <option value="factory">Factory</option>}
+      <option value="shift">Shift</option><option value="mesh">Mesh</option>
+    </select>
+  </FormField>
+    <FormField label="Sort mobile records" className="erp-mobile-sort"><select value={sort.column} onChange={event => changeSort(event.target.value as keyof ProductionSummaryRow)}>
+      {summaryColumns.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+    </select></FormField>
+    <button type="button" className="erp-btn-secondary erp-mobile-sort" onClick={() => changeSort(sort.column)}>
+      {sort.direction === 'ascending' ? 'Ascending' : 'Descending'}
     </button>
-
-    <button
-      onClick={()=>setMode('summary')}
-      className={`px-5 py-3 rounded-xl transition ${
-        mode==='summary'
-        ?'bg-slate-900 text-white'
-        :'bg-white border'
-      }`}
-    >
-      Summary
-    </button>
-
-  </div>
-
-  <div className='flex gap-3'>
-
-    <button
-      onClick={()=>{
-        const bounds =
-        monthBounds(0)
-
-        setFromDate(bounds.from)
-        setToDate(bounds.to)
-        setPeriod('month')
-      }}
-      className={`px-5 py-3 rounded-xl transition ${
-        period==='month'
-        ?'bg-blue-600 text-white'
-        :'bg-white border'
-      }`}
-    >
-      This Month
-    </button>
-
-    <button
-      onClick={()=>{
-        const bounds =
-        monthBounds(-1)
-
-        setFromDate(bounds.from)
-        setToDate(bounds.to)
-        setPeriod('lastMonth')
-      }}
-      className={`px-5 py-3 rounded-xl transition ${
-        period==='lastMonth'
-        ?'bg-blue-600 text-white'
-        :'bg-white border'
-      }`}
-    >
-      Last Month
-    </button>
-
-    <button
-      onClick={()=>setPeriod('custom')}
-      className={`px-5 py-3 rounded-xl transition ${
-        period==='custom'
-        ?'bg-blue-600 text-white'
-        :'bg-white border'
-      }`}
-    >
-      Custom Range
-    </button>
-
-  </div>
-
-</div></div>
-
-<div className='bg-white rounded-3xl p-4 md:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3'>
-<input placeholder='Search' value={search} onChange={e=>setSearch(e.target.value)} className='border rounded-xl p-3'/>
-<input list='labours' placeholder='Labour' value={labour} onChange={e=>setLabour(e.target.value)} className='border rounded-xl p-3'/>
-<datalist id='labours'>{labourNames.map(name=><option key={name} value={name}/>)}</datalist>
-<select
-value={
-userFactory ||
-factory
-}
-onChange={e=>setFactory(e.target.value)}
-disabled={
-userFactory !== ''
-}
-className='border rounded-xl p-3 disabled:bg-slate-100'
-><option value=''>All Factories</option>{values('factory').map((v:any)=><option key={v}>{v}</option>)}</select>
-<select value={machine} onChange={e=>setMachine(e.target.value)} className='border rounded-xl p-3'><option value=''>All Machines</option>{values('machine').map((v:any)=><option key={v}>{v}</option>)}</select>
-<select value={shift} onChange={e=>setShift(e.target.value)} className='border rounded-xl p-3'><option value=''>All Shifts</option><option>Day</option><option>Night</option></select>
-<select value={mesh} onChange={e=>setMesh(e.target.value)} className='border rounded-xl p-3'><option value=''>All Mesh</option>{values('mesh').map((v:any)=><option key={v}>{v}</option>)}</select>
-<select value={bagType} onChange={e=>setBagType(e.target.value)} className='border rounded-xl p-3'><option value=''>All Bag Types</option>{values('bag_type').map((v:any)=><option key={v}>{v}</option>)}</select>
-<select value={bagName} onChange={e=>setBagName(e.target.value)} className='border rounded-xl p-3'><option value=''>All Bag Names</option>{values('bag_name').map((v:any)=><option key={v}>{v}</option>)}</select>
-<input type='date' value={fromDate} onChange={e=>{setFromDate(e.target.value);setPeriod('custom')}} className='border rounded-xl p-3'/>
-<input type='date' value={toDate} onChange={e=>{setToDate(e.target.value);setPeriod('custom')}} className='border rounded-xl p-3'/>
-</div>
-
-<div className='grid grid-cols-1 md:grid-cols-4 gap-4'>
-<div className='bg-white p-6 rounded-3xl'><p>Total Bags</p><h1 className='text-3xl font-bold'>{formatBags(totalQty)}</h1></div>
-<div className='bg-white p-6 rounded-3xl'><p>Goods Produced</p><h1 className='text-3xl font-bold'>{formatMT(totalMt)}</h1></div>
-<div className='bg-white p-6 rounded-3xl'><p>Total Amount</p><h1 className='text-3xl font-bold'>{formatCurrency(totalAmount)}</h1></div>
-<div className='bg-white p-6 rounded-3xl'>
-  <p>Production Entries</p>
-
-  <h1 className='text-3xl font-bold'>
-    {totalEntries}
-  </h1>
-</div>
-</div>
-
-<div className='flex flex-col md:flex-row justify-between gap-3'>
-{mode==='summary' && <select value={summaryBy} onChange={e=>setSummaryBy(e.target.value)} className='border rounded-xl p-3'><option value='bag_name'>Bag Name</option><option value='bag_type'>Bag Type</option><option value='bag_type_name'>Bag+Name</option><option value='bag_mesh'>Bag+Mesh</option><option value='labour'>Labour</option><option value='machine'>Machine</option>{!userFactory && (
-
-<option value='factory'>
-Factory
-</option>
-
-)}<option value='shift'>Shift</option><option value='mesh'>Mesh</option></select>}
-<button onClick={()=>exportExcel(mode==='detailed'?filtered:summary,mode)} className='bg-slate-900 text-white px-5 py-3 rounded-xl'>Export Excel</button>
-</div>
-
+  </>}>
+{() => <>
 {mode === 'summary' && (
-  <div className='bg-white rounded-3xl p-4 md:p-6 overflow-x-auto'>
+  <div className='bg-white rounded-3xl p-4 md:p-6 erp-report-table'>
     <table className='min-w-[900px] w-full text-sm'>
       <thead className='bg-slate-100'>
         <tr>
@@ -464,8 +360,9 @@ Factory
   </div>
 )}
 
-{mode==='detailed' && <div className='bg-white rounded-3xl overflow-x-auto'><table className='min-w-[1200px] w-full text-sm'><thead className='bg-slate-100'><tr className='text-left'><th className='p-4'>Date</th><th className='p-4'>Factory</th><th className='p-4'>Machine</th><th className='p-4'>Labour</th><th className='p-4'>Shift</th><th className='p-4'>Mesh</th><th className='p-4'>Bag Name</th><th className='p-4 text-right'>Bags</th><th className='p-4 text-right'>Goods (MT)</th><th className='p-4 text-right'>Rate</th><th className='p-4 text-right'>Amount</th></tr></thead><tbody>{financialYearGroups.map((fy:any)=>{const expanded=isFinancialYearExpanded(fy.key);return <Fragment key={fy.key}><tr className='bg-slate-200'><td colSpan={11} className='p-4'><button onClick={()=>setExpandedFinancialYears(prev=>({...prev,[fy.key]:!expanded}))} className='font-bold text-slate-900'>{expanded?'v':'>'} {fy.label}</button></td></tr>{expanded && fy.months.map((month:any)=><Fragment key={month.key}><tr className='bg-slate-50'><td colSpan={11} className='p-4 font-semibold text-slate-700'>{month.label}</td></tr>{month.items.map((e:any)=><tr key={e.id} className='border-b'><td className='p-4'>{formatDateDisplay(e.production_date)}</td><td className='p-4'>{e.factory}</td><td className='p-4'>{e.machine}</td><td className='p-4'>{e.labour_name}</td><td className='p-4'>{e.shift}</td><td className='p-4'>{e.mesh}</td><td className='p-4'>{e.bag_name}</td><td className='p-4 text-right'>{formatBags(e.quantity)}</td><td className='p-4 text-right'>{formatMT(productionTons(e))}</td><td className='p-4 text-right'>{formatCurrency(e.rate)}</td><td className='p-4 text-right'>{formatCurrency(e.amount)}</td></tr>)}</Fragment>)}</Fragment>})}</tbody></table></div>}
-</RoleGuard>
+{mode==='detailed' && <div className='bg-white rounded-3xl erp-report-table'><table className='min-w-[1200px] w-full text-sm'><thead className='bg-slate-100'><tr className='text-left'><th className='p-4'>Date</th><th className='p-4'>Factory</th><th className='p-4'>Machine</th><th className='p-4'>Labour</th><th className='p-4'>Shift</th><th className='p-4'>Mesh</th><th className='p-4'>Bag Name</th><th className='p-4 text-right'>Bags</th><th className='p-4 text-right'>Goods (MT)</th><th className='p-4 text-right'>Rate</th><th className='p-4 text-right'>Amount</th></tr></thead><tbody>{financialYearGroups.map((fy:any)=>{const expanded=isFinancialYearExpanded(fy.key);return <Fragment key={fy.key}><tr className='bg-slate-200'><td colSpan={11} className='p-4'><button onClick={()=>setExpandedFinancialYears(prev=>({...prev,[fy.key]:!expanded}))} className='font-bold text-slate-900'>{expanded?'v':'>'} {fy.label}</button></td></tr>{expanded && fy.months.map((month:any)=><Fragment key={month.key}><tr className='bg-slate-50'><td colSpan={11} className='p-4 font-semibold text-slate-700'>{month.label}</td></tr>{month.items.map((e:any)=><tr key={e.id} className='border-b'><td className='p-4'>{formatDateDisplay(e.production_date)}</td><td className='p-4'>{e.factory}</td><td className='p-4'>{e.machine}</td><td className='p-4'>{e.labour_name}</td><td className='p-4'>{e.shift}</td><td className='p-4'>{e.mesh}</td><td className='p-4'>{e.bag_name}</td><td className='p-4 text-right'>{formatBags(e.quantity)}</td><td className='p-4 text-right'>{formatMT(productionTons(e))}</td><td className='p-4 text-right'>{formatCurrency(e.rate)}</td><td className='p-4 text-right'>{formatCurrency(e.amount)}</td></tr>)}</Fragment>)}</Fragment>})}</tbody></table></div>}
+</>}
+</RecordResults>
 </div>
 
 }

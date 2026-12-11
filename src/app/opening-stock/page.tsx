@@ -1,4 +1,7 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+
+import { FormField, PageHeader } from '@/components/erp-ui'
 
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
@@ -65,15 +68,15 @@ export default function OpeningStockPage(){
       ) || ''
 
     const { data,error } =
-      await supabase
+      await readComplete(() => supabase
         .from('opening_stock')
-        .select('*')
+        .select("*", { count: 'exact' })
         .order(
           'bag_name',
           {
             ascending:true
           }
-        )
+        ).order('id'), row => row.id)
 
     if(error){
 
@@ -99,17 +102,18 @@ export default function OpeningStockPage(){
         'userRole'
       ) || ''
 
-    const { data } =
-      await supabase
+    const { data, error } =
+      await readComplete(() => supabase
         .from('bag_name_master')
-        .select('bag_name,factory')
+        .select("bag_name,factory,id", { count: 'exact' })
         .order(
           'bag_name',
           {
             ascending:true
           }
-        )
+        ).order('id'), row => row.id)
   
+    if (error) toast.error('Could not load all bag names. Refresh to try again.')
     setBagNames(
       data
       ?.filter((item:any)=>
@@ -276,17 +280,7 @@ export default function OpeningStockPage(){
 
         <div className="max-w-7xl mx-auto">
 
-          <div className="mb-6">
-
-            <p className="text-slate-500 text-sm">
-              Production Management
-            </p>
-
-            <h1 className="text-4xl font-bold text-slate-900 mt-2">
-              Opening Stock Master
-            </h1>
-
-          </div>
+          <PageHeader eyebrow="Inventory" title="Opening Stock" description="Set opening bag counts and minimum stock levels." />
 
           <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 mb-6">
 
@@ -296,7 +290,7 @@ export default function OpeningStockPage(){
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
 
-            <select
+            <FormField label="Bag name"><select
   value={bagName}
   onChange={(e)=>
     setBagName(
@@ -321,8 +315,8 @@ export default function OpeningStockPage(){
     )
   )}
 
-</select>
-              <input
+</select></FormField>
+              <FormField label="Opening quantity (bags)"><input
                 type="number"
                 placeholder="Opening Quantity"
                 value={openingQuantity}
@@ -332,9 +326,9 @@ export default function OpeningStockPage(){
                   )
                 }
                 className="border border-slate-200 rounded-2xl p-3"
-              />
+              /></FormField>
 
-              <input
+              <FormField label="Minimum stock (bags)"><input
                 type="number"
                 placeholder="Minimum Stock"
                 value={minimumStock}
@@ -344,7 +338,7 @@ export default function OpeningStockPage(){
                   )
                 }
                 className="border border-slate-200 rounded-2xl p-3"
-              />
+              /></FormField>
 
             </div>
 
@@ -370,7 +364,7 @@ export default function OpeningStockPage(){
 
           </div>
 
-          <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 overflow-x-auto">
+          <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 erp-report-table">
 
             <table className="min-w-full">
 
@@ -464,7 +458,7 @@ function OpeningStockRow({
 
         {isEditing ? (
 
-          <input
+          <FormField label="Opening quantity (bags)"><input
             type="number"
             value={openingQuantity}
             onChange={(e)=>
@@ -475,7 +469,7 @@ function OpeningStockRow({
               )
             }
             className="border rounded-xl p-2 w-32"
-          />
+          /></FormField>
 
         ) : (
 
@@ -489,7 +483,7 @@ function OpeningStockRow({
 
         {isEditing ? (
 
-          <input
+          <FormField label="Minimum stock (bags)"><input
             type="number"
             value={minimumStock}
             onChange={(e)=>
@@ -500,7 +494,7 @@ function OpeningStockRow({
               )
             }
             className="border rounded-xl p-2 w-32"
-          />
+          /></FormField>
 
         ) : (
 

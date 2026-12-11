@@ -63,11 +63,15 @@ export function formatBags(
 export function formatMT(
   value: number | string | null | undefined
 ) {
-  return `${Number(value || 0).toFixed(2)} MT`
+  return `${formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MT`
 }
+
+const currency = new Intl.NumberFormat('en-IN', {
+  style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2,
+})
 
 export function formatCurrency(
   value: number | string | null | undefined
 ) {
-  return `₹${formatNumber(value)}`
+  return currency.format(Number(value || 0))
 }

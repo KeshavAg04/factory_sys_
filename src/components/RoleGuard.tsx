@@ -1,172 +1,67 @@
-'use client'
+﻿'use client'
 
-import { useEffect, useState } from 'react'
-
+import { useEffect, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
+import { getUserProfile } from '@/lib/getUserRole'
+import { isDadiFactory, isDemoRole, isMobileDevice } from '@/lib/permissions'
+import { supabase } from '@/lib/supabase'
 
-import { getUserRole } from '@/lib/getUserRole'
-
-import { supabase }
-from '@/lib/supabase'
-import {
-  isDadiFactory,
-  isDemoRole,
-} from '@/lib/permissions'
+type Profile = NonNullable<Awaited<ReturnType<typeof getUserProfile>>>
 
 type Props = {
   allowedRoles: string[]
   allowDadiFactory?: boolean
-  children: React.ReactNode
+  children: ReactNode | ((profile: Profile) => ReactNode)
 }
 
-export default function RoleGuard({
-  allowedRoles,
-  allowDadiFactory = false,
-  children,
-}: Props) {
-
-  const router =
-    useRouter()
-
-  const [loading, setLoading] =
-    useState(true)
-
-  const [allowed, setAllowed] =
-    useState(false)
+export default function RoleGuard({ allowedRoles, allowDadiFactory = false, children }: Props) {
+  const router = useRouter()
+  const roles = allowedRoles.join(',')
+  const [authorized, setAuthorized] = useState<{ roles: string; allowDadiFactory: boolean; profile: Profile }>()
 
   useEffect(() => {
+    let active = true
 
-    checkAccess()
+    async function checkAccess() {
+      try {
+        const profile = await getUserProfile()
+        if (!active) return
 
-  }, [])
+        const role = profile?.role
+        if (!profile || !role) {
+          router.replace('/login')
+          return
+        }
 
-  async function checkAccess() {
+        if (role === 'accounts' && isMobileDevice(navigator.userAgent)) {
+          await supabase.auth.signOut()
+          if (active) {
+            window.alert('Accounts users can access the ERP only from desktop devices.')
+            router.replace('/login')
+          }
+          return
+        }
 
-    const role =
-await getUserRole()
+        const allowed = roles.split(',')
+        const dadiAccess = allowDadiFactory && role === 'production' && isDadiFactory(profile.factory || '')
+        const demoAccess = isDemoRole(role) && allowed.includes('demo')
+        if (allowed.includes(role) || dadiAccess || demoAccess) {
+          setAuthorized({ roles, allowDadiFactory, profile })
+        } else {
+          router.replace('/')
+        }
+      } catch {
+        if (active) router.replace('/login')
+      }
+    }
 
-if(!role){
+    void checkAccess()
+    return () => { active = false }
+  }, [router, roles, allowDadiFactory])
 
-  router.push('/login')
-  
-  setLoading(false)
-  
-  return
-  
+  if (authorized?.roles !== roles || authorized.allowDadiFactory !== allowDadiFactory) {
+    return <div className="p-10" role="status">Loading...</div>
   }
 
-const isMobile =
-
-/Android|iPhone|iPad|iPod|Opera Mini|IEMobile/i
-.test(
-navigator.userAgent
-)
-
-if(
-  role === 'accounts' &&
-  isMobile
-  ){
-  
-  await supabase.auth.signOut()
-  
-  setLoading(false)
-  
-  alert(
-  'Accounts users can access the ERP only from desktop devices.'
-  )
-  
-  router.push('/login')
-  
-  return
-  
-  }
-
-let factory =
-localStorage.getItem(
-'userFactory'
-) || ''
-
-if(
-allowDadiFactory &&
-(
-role === 'production' ||
-isDemoRole(role)
-) &&
-!factory
-){
-
-const {
-data:{user}
-} =
-await supabase.auth.getUser()
-
-if(user){
-
-const {data} =
-await supabase
-.from('profiles')
-.select('factory')
-.eq('id',user.id)
-.single()
-
-factory =
-data?.factory || ''
-
-localStorage.setItem(
-'userFactory',
-factory
-)
-
-}
-
-}
-
-const canUseDadiFactoryAccess =
-allowDadiFactory &&
-role === 'production' &&
-isDadiFactory(factory)
-
-const canUseDemoAccess =
-isDemoRole(role) &&
-allowedRoles.includes('demo')
-
-if (
-role &&
-(
-allowedRoles.includes(role) ||
-canUseDadiFactoryAccess ||
-canUseDemoAccess
-)
-) {
-
-setAllowed(true)
-
-} else {
-
-router.push('/')
-
-}
-
-    setLoading(false)
-
-  }
-
-  if (loading) {
-
-    return (
-      <div className="p-10">
-        Loading...
-      </div>
-    )
-
-  }
-
-  if (!allowed) {
-
-    return null
-
-  }
-
-  return <>{children}</>
-
+  return <>{typeof children === 'function' ? children(authorized.profile) : children}</>
 }

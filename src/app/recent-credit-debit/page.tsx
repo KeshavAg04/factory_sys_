@@ -1,4 +1,11 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+import { ReportReadFailure } from '@/components/report-controls'
+
+import { RecordResults } from '@/components/record-results'
+import { adjustmentRecord } from '@/lib/record-display'
+
+import { FormField, PageHeader } from '@/components/erp-ui'
 
 import {
 useEffect,
@@ -26,6 +33,7 @@ useState<any[]>([])
 
 const [loading,setLoading] =
 useState(true)
+const [readError, setReadError] = useState(false)
 
 const [search,setSearch] =
 useState('')
@@ -76,23 +84,30 @@ factoryFilter = userFactory
 ){
 
 setLoading(true)
+setReadError(false)
 
 let allowedInvoices:string[] = []
 
 if(factoryFilter){
 
-const {data:dispatchData} =
-await supabase
+const {data:dispatchData, error: invoiceError} =
+await readComplete(() => supabase
 .from(
 'dispatch_entries'
 )
 .select(
-'invoice_number'
+"invoice_number,id", { count: 'exact' }
 )
 .eq(
 'factory',
 factoryFilter
-)
+).order('id'), row => row.id)
+
+if (invoiceError) {
+  setReadError(true)
+  setLoading(false)
+  return
+}
 
 allowedInvoices =
 [
@@ -113,17 +128,17 @@ allowedInvoices
 }
 
 const {data,error} =
-await supabase
+await readComplete(() => supabase
 .from(
 'sales_adjustments'
 )
-.select('*')
+.select("*", { count: 'exact' })
 .order(
 'adjustment_date',
 {
 ascending:false
 }
-)
+).order('id'), row => row.id)
 
 if(!error){
 
@@ -139,6 +154,8 @@ entry.invoice_number
 : data || []
 )
 
+} else {
+  setReadError(true)
 }
 
 setLoading(false)
@@ -454,6 +471,11 @@ async function deleteEntry(
     
     }
 
+    if (readError) {
+      return <ReportReadFailure message="Could not load all adjustment records."
+        onRetry={() => { void fetchEntries() }} />
+    }
+
     return (
 
         <RoleGuard
@@ -467,21 +489,11 @@ async function deleteEntry(
         
         <div className='p-4 md:p-6 space-y-6'>
         
-        <div>
-        
-        <p className='text-slate-500'>
-        Dispatch Management
-        </p>
-        
-        <h1 className='text-4xl font-bold'>
-        Recent Credit / Debit Notes
-        </h1>
-        
-        </div>
+        <PageHeader eyebrow="Sales adjustments" title="Recent Credit / Debit" description="Look up and correct saved notes." />
         
         <div className='bg-white rounded-3xl p-4 grid grid-cols-1 md:grid-cols-5 gap-3'>
         
-        <input
+        <FormField label="Search"><input
         placeholder='Search'
         value={search}
         onChange={e=>
@@ -490,7 +502,7 @@ async function deleteEntry(
         )
         }
         className='border rounded-xl p-3'
-        />
+        /></FormField>
         
         <select
         value={customerFilter}
@@ -555,7 +567,7 @@ async function deleteEntry(
         )}
         </div>
         
-        <input
+        <FormField label="From"><input
         type='date'
         value={fromDate}
         onChange={e=>
@@ -564,9 +576,9 @@ async function deleteEntry(
         )
         }
         className='border rounded-xl p-3'
-        />
+        /></FormField>
         
-        <input
+        <FormField label="To"><input
         type='date'
         value={toDate}
         onChange={e=>
@@ -575,7 +587,7 @@ async function deleteEntry(
         )
         }
         className='border rounded-xl p-3'
-        />
+        /></FormField>
         
         </div>
         
@@ -619,7 +631,11 @@ async function deleteEntry(
         
         </div>
         
-        <div className='bg-white rounded-3xl overflow-x-auto'>
+        <RecordResults label="Recent adjustments" records={filteredEntries.map(row => ({
+          ...adjustmentRecord(row),
+          actions: <><button className="erp-btn-secondary" onClick={() => startEdit(row)}>Edit</button><button className="erp-btn-danger" onClick={() => deleteEntry(row.id)}>Delete</button></>,
+        }))}>
+<div className='bg-white rounded-3xl erp-report-table'>
         
         <table className='min-w-[1400px] w-full text-sm'>
         
@@ -668,7 +684,7 @@ async function deleteEntry(
         entry
         )
         }
-        className='bg-slate-800 text-white px-3 py-2 rounded-xl'
+        className='erp-btn-secondary'
         >
         Edit
         </button>
@@ -679,7 +695,7 @@ async function deleteEntry(
         entry.id
         )
         }
-        className='bg-red-500 text-white px-3 py-2 rounded-xl'
+        className='erp-btn-danger'
         >
         Delete
         </button>
@@ -696,6 +712,7 @@ async function deleteEntry(
         </table>
         
         </div>
+</RecordResults>
 
         {editingId && (
 
@@ -890,11 +907,11 @@ className='border rounded-xl p-3 w-full'
 
 </div>
 
-<div className='flex gap-3 mt-6'>
+<div className='erp-edit-actions flex gap-3 mt-6'>
 
 <button
 onClick={saveEdit}
-className='bg-slate-900 text-white px-5 py-3 rounded-xl'
+className='erp-btn-primary px-5 py-3 rounded-xl'
 >
 Save
 </button>

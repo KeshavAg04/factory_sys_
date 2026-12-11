@@ -1,4 +1,11 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+import { ReportReadFailure } from '@/components/report-controls'
+
+import { EntryActions, EntrySection, useEntrySubmission } from '@/components/entry-workflow'
+import { formatBags, formatCurrency } from '@/lib/formatters'
+
+import { FormField, PageHeader, PageShell } from '@/components/erp-ui'
 
 import {
   useEffect,
@@ -92,6 +99,8 @@ export default function ProductionEntryPage() {
     useState('')
 
   const formRef = useRef<HTMLFormElement>(null)
+  const entry = useEntrySubmission(formRef)
+  const [masterError, setMasterError] = useState(false)
   const availableBagNames = bagNames.filter(bag => isAvailableForProduction(bag, bagType))
 
   useEffect(() => {
@@ -173,42 +182,19 @@ setFactory(factory)
         'userRole'
       ) || ''
 
-    const factoriesRes =
-      await supabase
-        .from('factory_master')
-        .select('*')
-
-    const machinesRes =
-      await supabase
-        .from('machine_master')
-        .select('*')
-
-    const meshRes =
-      await supabase
-        .from('rate_master')
-        .select('mesh,factory')
-
-    const bagTypeRes =
-      await supabase
-        .from('rate_master')
-        .select('bag_type,factory')
-
-    const bagNameRes =
-      await supabase
-        .from('bag_name_master')
-        .select('*')
-
-    const rateRes =
-      await supabase
-        .from('rate_master')
-        .select('*')
-
-    const labourRes =
-      await supabase
-        .from(
-          'production_entries'
-        )
-        .select('labour_name,factory')
+    const [factoriesRes, machinesRes, bagNameRes, rateRes, labourRes] = await Promise.all([
+      readComplete(() => supabase.from('factory_master').select('factory_name', { count: 'exact' })
+        .order('factory_name'), row => row.factory_name),
+      readComplete(() => supabase.from('machine_master').select('id,machine_name,factory', { count: 'exact' })
+        .order('id'), row => row.id),
+      readComplete(() => supabase.from('bag_name_master').select('*', { count: 'exact' })
+        .order('id'), row => row.id),
+      readComplete(() => supabase.from('rate_master').select('id,mesh,bag_type,rate,factory', { count: 'exact' })
+        .order('id'), row => row.id),
+      readComplete(() => supabase.from('production_entries').select('id,labour_name,factory', { count: 'exact' })
+        .order('id'), row => row.id),
+    ])
+    setMasterError([factoriesRes, machinesRes, bagNameRes, rateRes, labourRes].some(result => result.error))
 
     setFactories(
       (factoriesRes.data || [])
@@ -235,7 +221,7 @@ setFactory(factory)
 
     setMeshes([
       ...new Set(
-        (meshRes.data || [])
+        (rateRes.data || [])
         .filter((item:any)=>
           isVisibleForDemoMode(
             item,
@@ -252,7 +238,7 @@ setFactory(factory)
     setBagTypes([
       ...new Set(
         (
-          bagTypeRes.data ||
+          rateRes.data ||
           []
         )
         .filter((item:any)=>
@@ -366,7 +352,7 @@ setFactory(factory)
     }
 
     if (!availableBagNames.some(bag => bag.bag_name === bagName)) {
-      alert('Select a bag name available for this bag type')
+      entry.showError('Select a bag name available for this bag type.', ['bagName'])
       return
     }
 
@@ -379,9 +365,7 @@ setFactory(factory)
 
     if (currentRate === null) {
 
-      alert(
-        'Rate not found for selected Mesh & Bag Type'
-      )
+      entry.showError('No rate is configured for this mesh and bag type.', ['mesh', 'bagType'])
 
       return
     }
@@ -459,320 +443,80 @@ setFactory(factory)
   }
 
   return (
-    <RoleGuard
-      allowedRoles={[
-        'Admin',
-        'production',
-        'demo'
-      ]}
-      >
+    <RoleGuard allowedRoles={['Admin', 'production', 'demo']}>
+      <PageShell className="max-w-5xl!">
+        <PageHeader eyebrow="Production" title="Production Entry" description="Record bags produced during a shift." />
+        <form ref={formRef} onChange={entry.clearFieldError} onSubmit={event => entry.submit(event, [
+            { name: "factory", label: "Factory", value: factory },
+            { name: "machine", label: "Machine", value: machine },
+            { name: "labour", label: "Labour name", value: labour },
+            { name: "mesh", label: "Mesh", value: mesh },
+            { name: "bagType", label: "Bag type", value: bagType },
+            { name: "bagName", label: "Bag name", value: bagName },
+            { name: "quantity", label: "Quantity", value: quantity }
+          ], saveEntry)} className="erp-entry-form" onInvalidCapture={event => {
+            const field = event.target as HTMLInputElement
+            entry.showError(field.validationMessage, [field.name])
+          }}>
+            {masterError && <ReportReadFailure message="Could not load all entry options." onRetry={() => { setMasterError(false); void fetchMasters() }} />}
+            {entry.error && <p className="erp-entry-error" role="alert">{entry.error}</p>}
+          <EntrySection title="Production details" summary={[factory, machine, labour].filter(Boolean).join(' / ')} initialOpen>
+            <FormField label="Date"><input type="date" value={date} onChange={event => setDate(event.target.value)} /></FormField>
+            <FormField label="Factory">
+              <select name="factory" value={factory} disabled={Boolean(userFactory)} onChange={event => { setFactory(event.target.value); setMachine('') }}>
+                <option value="">Select factory</option>
+                {factories.map(item => <option key={item.factory_name} value={item.factory_name}>{item.factory_name}</option>)}
+              </select>
+            </FormField>
+            <FormField label="Machine">
+              <select name="machine" value={machine} onChange={event => setMachine(event.target.value)}>
+                <option value="">Select machine</option>
+                {machines.filter(item => !factory || item.factory === factory).map(item =>
+                  <option key={item.id} value={item.machine_name}>{item.machine_name}</option>)}
+              </select>
+            </FormField>
+            <FormField label="Labour name"><input list="labours" name="labour" value={labour} onChange={event => setLabour(event.target.value)} /></FormField>
+            <datalist id="labours">{labours.map(item => <option key={item} value={item} />)}</datalist>
+            <FormField label="Shift">
+              <select value={shift} onChange={event => setShift(event.target.value)}><option>Day</option><option>Night</option></select>
+            </FormField>
+          </EntrySection>
 
-      
-      <div className="min-h-screen flex justify-center px-4 py-8">
-
-      <div className="w-full max-w-4xl">
-
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 md:p-8">
-
-          <div className="mb-8">
-
-            <p className="text-slate-500 text-sm">
-              Production Management
-            </p>
-
-            <h1 className="text-4xl font-bold text-slate-900 mt-2">
-              Production Entry
-            </h1>
-
-          </div>
-
-          <form
-            ref={formRef}
-            onSubmit={saveEntry}
-            className="grid grid-cols-1 md:grid-cols-2 gap-5"
-            >
-
-            <input
-              type="date"
-              value={date}
-              onChange={(e) =>
-                setDate(
-                  e.target.value
-                )
-              }
-              className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              />
-
-<select
-value={factory}
-onChange={(e) => {
-  setFactory(e.target.value)
-  setMachine('')
-}}
-disabled={
-userFactory !== ''
-}
-className="
-h-14
-rounded-2xl
-border
-border-slate-200
-px-4
-outline-none
-focus:ring-2
-focus:ring-slate-400
-disabled:bg-slate-100
-"
->
-
-              <option value="">
-                Select Factory
-              </option>
-
-              {factories.map(
-                (item) => (
-                  
-                  <option
-                  key={item.id}
-                  value={
-                    item.factory_name
-                  }
-                  >
-                    {
-                      item.factory_name
-                    }
-                  </option>
-
-)
-)}
-
-            </select>
-
-            <select
-  value={machine}
-  onChange={(e) =>
-    setMachine(
-      e.target.value
-    )
-  }
-  className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
->
-
-  <option value="">
-    Select Machine
-  </option>
-
-  {machines
-    .filter(
-      (item) =>
-        !factory ||
-      item.factory ===
-      factory
-    )
-    .map((item) => (
-      
-      <option
-      key={item.id}
-      value={
-        item.machine_name
-      }
-      >
-        {
-          item.machine_name
-        }
-      </option>
-
-))}
-
-</select>
-
-            <input
-              list="labours"
-              value={labour}
-              onChange={(e) =>
-                setLabour(
-                  e.target.value
-                )
-              }
-              placeholder="Labour Name"
-              className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              />
-
-            <datalist id="labours">
-
-              {labours.map(
-                (item) => (
-                  
-                  <option
-                  key={item}
-                  value={item}
-                  />
-                  
-                )
-              )}
-
-            </datalist>
-
-            <select
-              value={shift}
-              onChange={(e) =>
-                setShift(
-                  e.target.value
-                )
-              }
-              className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              >
-
-              <option>
-                Day
-              </option>
-
-              <option>
-                Night
-              </option>
-
-            </select>
-
-            <select
-              value={mesh}
-              onChange={(e) =>
-                setMesh(
-                  e.target.value
-                )
-              }
-              className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-            >
-
-              <option value="">
-                Select Mesh
-              </option>
-
-              {meshes.map(
-                (item) => (
-                  
-                  <option
-                  key={item}
-                  value={item}
-                  >
-                    {item}
-                  </option>
-
-)
-)}
-
-            </select>
-
-            <select
-              value={bagType}
-              onChange={(e) => {
-                const nextBagType = e.target.value
+          <EntrySection title="Product details" summary={[bagName, quantity && formatBags(quantity) + ' bags'].filter(Boolean).join(' / ')} initialOpen>
+            <FormField label="Mesh">
+              <select name="mesh" value={mesh} onChange={event => setMesh(event.target.value)}>
+                <option value="">Select mesh</option>
+                {meshes.map(item => <option key={item}>{item}</option>)}
+              </select>
+            </FormField>
+            <FormField label="Bag type">
+              <select name="bagType" value={bagType} onChange={event => {
+                const nextBagType = event.target.value
                 setBagType(nextBagType)
-                const selectionStillAvailable = bagNames.some(
-                  bag => bag.bag_name === bagName && isAvailableForProduction(bag, nextBagType)
-                )
-                if (bagName && !selectionStillAvailable) {
+                if (bagName && !bagNames.some(bag => bag.bag_name === bagName && isAvailableForProduction(bag, nextBagType))) {
                   setBagName('')
                 }
-              }}
-              className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              >
+              }}>
+                <option value="">Select bag type</option>
+                {bagTypes.map(item => <option key={item}>{item}</option>)}
+              </select>
+            </FormField>
+            <FormField label="Bag name">
+              <select name="bagName" value={bagName} onChange={event => setBagName(event.target.value)}>
+                <option value="">Select bag name</option>
+                {availableBagNames.map(item => <option key={item.id} value={item.bag_name}>{item.bag_name}</option>)}
+              </select>
+            </FormField>
+            <FormField label="Quantity (bags)"><input type="number" name="quantity" value={quantity} onChange={event => setQuantity(event.target.value)} /></FormField>
+          </EntrySection>
 
-              <option value="">
-                Select Bag Type
-              </option>
-
-              {bagTypes.map(
-                (item) => (
-                  
-                  <option
-                  key={item}
-                  value={item}
-                  >
-                    {item}
-                  </option>
-
-)
-              )}
-
-            </select>
-
-            <select
-              value={bagName}
-              onChange={(e) =>
-                setBagName(
-                  e.target.value
-                )
-              }
-              className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              >
-
-              <option value="">
-                Select Bag Name
-              </option>
-
-              {availableBagNames.map(
-                (item) => (
-
-                  <option
-                  key={item.id}
-                  value={
-                    item.bag_name
-                  }
-                  >
-                    {item.bag_name}
-                  </option>
-
-)
-)}
-
-            </select>
-
-            <input
-              type="number"
-              value={quantity}
-              onChange={(e) =>
-                setQuantity(
-                  e.target.value
-                )
-              }
-              placeholder="Quantity"
-              className="h-14 rounded-2xl border border-slate-200 px-4 outline-none focus:ring-2 focus:ring-slate-400"
-              />
-
-              <input
-                type="number"
-                value={rate}
-                readOnly
-                placeholder="Rate"
-                className="h-14 rounded-2xl bg-slate-100 border border-slate-200 px-4 outline-none"
-                />
-
-            <input
-              type="number"
-              value={amount}
-              readOnly
-              placeholder="Amount"
-              className="h-14 rounded-2xl bg-slate-100 border border-slate-200 px-4 outline-none"
-              />
-
-            <div className="md:col-span-2 flex justify-center pt-2">
-
-              <button
-                type="submit"
-                className="h-14 px-10 rounded-2xl bg-slate-900 text-white font-semibold hover:bg-slate-800 transition"
-                >
-                Save Entry
-              </button>
-
-            </div>
-
-          </form>
-
-        </div>
-
-      </div>
-
-    </div>
-  </RoleGuard>
+          <EntrySection title="Calculated summary" summary={formatCurrency(amount)} id="production-summary">
+            <FormField label="Production rate (₹ per bag)"><output className="erp-calculated erp-numeral">{formatCurrency(rate)}</output></FormField>
+            <FormField label="Total production amount (₹)"><output className="erp-calculated erp-numeral">{formatCurrency(amount)}</output></FormField>
+          </EntrySection>
+          <EntryActions label="Save Entry" amount={formatCurrency(amount)} summaryId="production-summary" saving={entry.saving} />
+        </form>
+      </PageShell>
+    </RoleGuard>
   )
 }

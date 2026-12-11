@@ -1,29 +1,10 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { readComplete } from './complete-read'
+
 export type RateMasterRow = {
   mesh: string
   bag_type: string
   rate: number | string
-}
-
-type SupabaseRateClient = {
-  from: (table: 'rate_master') => {
-    select: (columns: string) => {
-      then?: unknown
-      eq: (
-        column: string,
-        value: string
-      ) => {
-        eq: (
-          column: string,
-          value: string
-        ) => {
-          maybeSingle: () => Promise<{
-            data: { rate: number | string } | null
-            error: unknown
-          }>
-        }
-      }
-    }
-  }
 }
 
 function normalizeMeshKey(
@@ -80,41 +61,15 @@ export function findProductionRate(
 }
 
 export async function getProductionRate(
-  supabase: unknown,
+  client: SupabaseClient,
   mesh: string,
-  bagType: string
+  bagType: string,
 ) {
-  const client =
-    supabase as SupabaseRateClient
+  const { data, error } = await client.from('rate_master').select('rate')
+    .eq('mesh', mesh).eq('bag_type', bagType).maybeSingle()
+  if (!error && data) return Number(data.rate)
 
-  const { data, error } =
-    await client
-      .from('rate_master')
-      .select('rate')
-      .eq('mesh', mesh)
-      .eq('bag_type', bagType)
-      .maybeSingle()
-
-  if (error || !data) {
-    const fallbackRes =
-      await (
-        client
-          .from('rate_master')
-          .select('mesh,bag_type,rate') as unknown as Promise<{
-          data: RateMasterRow[] | null
-          error: unknown
-        }>
-      )
-
-    const fallbackRate =
-      findProductionRate(
-        fallbackRes.data || [],
-        mesh,
-        bagType
-      )
-
-    return fallbackRate
-  }
-
-  return Number(data.rate)
+  const result = await readComplete(() => client.from('rate_master')
+    .select('id,mesh,bag_type,rate', { count: 'exact' }).order('id'), row => row.id)
+  return result.data ? findProductionRate(result.data, mesh, bagType) : null
 }

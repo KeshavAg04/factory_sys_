@@ -1,4 +1,7 @@
 'use client'
+import { readComplete } from '@/lib/complete-read'
+
+import { FormField, PageHeader } from '@/components/erp-ui'
 
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
@@ -53,15 +56,15 @@ export default function FactoryTransferPage() {
   async function loadFactories(){
 
     const {data,error} =
-    await supabase
+    await readComplete(() => supabase
     .from('factory_master')
-    .select('factory_name')
+    .select("factory_name", { count: 'exact' })
     .order(
       'factory_name',
       {
         ascending:true
       }
-    )
+    ), row => row.factory_name)
   
     if(error){
   
@@ -80,17 +83,18 @@ export default function FactoryTransferPage() {
 
   async function loadBagNames(){
 
-    const {data} =
-      await supabase
+    const {data, error} =
+      await readComplete(() => supabase
       .from('bag_name_master')
-      .select('bag_name')
+      .select("bag_name,id", { count: 'exact' })
       .order(
         'bag_name',
         {
           ascending:true
         }
-      )
+      ).order('id'), row => row.id)
 
+    if (error) toast.error('Could not load all bag names. Refresh to try again.')
     setBagNames(
       data?.map(
         b=>b.bag_name
@@ -101,17 +105,18 @@ export default function FactoryTransferPage() {
 
   async function loadTransfers(){
 
-    const {data} =
-      await supabase
+    const {data, error} =
+      await readComplete(() => supabase
       .from('factory_transfers')
-      .select('*')
+      .select("*", { count: 'exact' })
       .order(
         'transfer_date',
         {
           ascending:false
         }
-      )
+      ).order('id'), row => row.id)
 
+    if (error) toast.error('Could not load all transfers. Refresh to try again.')
     setTransfers(
       data || []
     )
@@ -256,22 +261,12 @@ export default function FactoryTransferPage() {
 
       <div className="max-w-7xl mx-auto">
 
-        <div className="mb-6">
-
-          <p className="text-slate-500 text-sm">
-            Inventory Management
-          </p>
-
-          <h1 className="text-4xl font-bold text-slate-900 mt-2">
-            Factory Transfer
-          </h1>
-
-        </div>
+        <PageHeader eyebrow="Inventory" title="Factory Transfer" description="Move packaging between factories." />
 
         <div className="bg-white rounded-3xl shadow-sm border border-slate-200 p-6">
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <input
+          <div className="erp-form-grid">
+          <FormField label="Transfer date"><input
               type="date"
               value={transferDate}
               onChange={(e)=>
@@ -280,9 +275,9 @@ export default function FactoryTransferPage() {
                 )
               }
               className="border p-3 rounded-2xl"
-            />
+            /></FormField>
 
-            <select
+            <FormField label="From factory"><select
               value={fromFactory}
               onChange={(e)=>
                 setFromFactory(
@@ -305,9 +300,9 @@ export default function FactoryTransferPage() {
                   </option>
                 )
               )}
-            </select>
+            </select></FormField>
 
-            <select
+            <FormField label="To factory"><select
               value={toFactory}
               onChange={(e)=>
                 setToFactory(
@@ -330,9 +325,9 @@ export default function FactoryTransferPage() {
                   </option>
                 )
               )}
-            </select>
+            </select></FormField>
 
-            <select
+            <FormField label="Bag name"><select
               value={bagName}
               onChange={(e)=>
                 setBagName(
@@ -355,9 +350,9 @@ export default function FactoryTransferPage() {
     </option>
   )
 )}
-            </select>
+            </select></FormField>
 
-            <input
+            <FormField label="Quantity (bags)"><input
               type="number"
               value={quantity}
               onChange={(e)=>
@@ -367,9 +362,9 @@ export default function FactoryTransferPage() {
               }
               placeholder="Quantity"
               className="border p-3 rounded-2xl"
-            />
+            /></FormField>
 
-            <input
+            <FormField label="Remarks"><input
               type="text"
               value={remarks}
               onChange={(e)=>
@@ -379,14 +374,14 @@ export default function FactoryTransferPage() {
               }
               placeholder="Remarks"
               className="border p-3 rounded-2xl"
-            />
+            /></FormField>
 
           </div>
 
           <button
             onClick={saveTransfer}
             disabled={loading}
-            className="mt-6 bg-slate-900 text-white px-6 py-3 rounded-2xl"
+            className="mt-6 erp-btn-primary px-6 py-3 rounded-2xl"
           >
             {
               loading
@@ -397,7 +392,7 @@ export default function FactoryTransferPage() {
 
         </div>
 
-        <div className="mt-8 bg-white rounded-3xl shadow-sm border border-slate-200 overflow-x-auto">
+        <div className="mt-8 bg-white rounded-3xl shadow-sm border border-slate-200 erp-report-table">
 
           <table className="w-full min-w-[1000px]">
 

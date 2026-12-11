@@ -115,7 +115,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-slate-900 hover:bg-slate-800 text-white p-4 rounded-2xl font-semibold"
+            className="erp-btn-primary w-full"
           >
             {loading
               ? 'Logging in...'
