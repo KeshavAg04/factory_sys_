@@ -20,6 +20,12 @@ import {
 } from '@/lib/permissions'
 
 export default function DispatchPage() {
+  return <RoleGuard allowedRoles={['Admin', 'accounts', 'demo']} allowDadiFactory>
+    {profile => <DispatchForm role={profile.role || ''} userFactory={profile.factory || ''} />}
+  </RoleGuard>
+}
+
+function DispatchForm({ role, userFactory }: { role: string; userFactory: string }) {
 
   const [date,setDate]=
     useState('')
@@ -62,6 +68,7 @@ useState(0)
     
     const [transporterName,setTransporterName] =
     useState('')
+    const [newTransporter, setNewTransporter] = useState(false)
     
     const [lrNumber,setLrNumber] =
     useState('')
@@ -90,11 +97,9 @@ useState('90')
     const [vasuli,setVasuli] =
 useState(0)
     
-    const [userFactory,setUserFactory] =
-    useState('')
-
-    const [transporters,setTransporters] =
-useState<any[]>([])
+  const [transporters, setTransporters] = useState<string[]>([])
+  const [transporterAttempt, setTransporterAttempt] = useState(0)
+  const [transporterLoadedAttempt, setTransporterLoadedAttempt] = useState(-1)
 
   const [remarks,setRemarks]=
     useState('')
@@ -125,26 +130,43 @@ useState<any[]>([])
 
   useEffect(()=>{
 
-    const factory =
-localStorage.getItem(
-'userFactory'
-) || ''
-
-setUserFactory(factory)
-
-if(factory){
-
-setFactory(factory)
-
-}
+    setFactory(userFactory)
 
     setTodayDate()
 
     fetchMasters()
 
-    loadTransporters()
+  },[userFactory])
 
-  },[])
+  useEffect(() => {
+    let active = true
+    async function loadTransporters() {
+      const [master, history] = await Promise.all([
+        readComplete(() => supabase.from('transporter_master')
+          .select('id,transporter_name,factory', { count: 'exact' }).order('id'), row => row.id),
+        readComplete(() => {
+          const query = supabase.from('dispatch_entries')
+            .select('id,transporter_name,factory', { count: 'exact' })
+            .not('transporter_name', 'is', null).order('id')
+          return userFactory ? query.eq('factory', userFactory) : query
+        }, row => row.id),
+      ])
+      if (!active) return
+
+      const names = new Map<string, string>()
+      for (const row of [...(master.data ?? []), ...(history.data ?? [])]) {
+        const name = row.transporter_name?.trim()
+        if (!name || !isVisibleForDemoMode(row, role)) continue
+        const key = name.toLowerCase()
+        if (!names.has(key)) names.set(key, name)
+      }
+      setTransporters([...names.values()].sort((left, right) => left.localeCompare(right, 'en-IN')))
+      setTransporterError(Boolean(master.error || history.error))
+      setTransporterLoadedAttempt(transporterAttempt)
+    }
+    void loadTransporters()
+    return () => { active = false }
+  }, [role, userFactory, transporterAttempt])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -367,33 +389,6 @@ setFactory(factory)
 
   }
 
-  async function loadTransporters(){
-    const role =
-    localStorage.getItem(
-    'userRole'
-    ) || ''
-
-    const {data, error} =
-    await readComplete(() => supabase
-    .from('transporter_master')
-    .select("*", { count: 'exact' })
-    .order(
-    'transporter_name'
-    ).order('id'), row => row.id)
-    if (error) setTransporterError(true)
-    
-    setTransporters(
-    (data || [])
-    .filter((item:any)=>
-    isVisibleForDemoMode(
-    item,
-    role
-    )
-    )
-    )
-    
-    }
-
   async function saveDispatch(
     e?:any
   ){
@@ -615,13 +610,16 @@ setSalesAmount(0)
       setRemarks('')
   
       setStock(undefined)
+
+      if (newTransporter && transporterName.trim()) {
+        setTransporterAttempt(value => value + 1)
+      }
   
       fetchMasters()
   
     }
   
     return (
-      <RoleGuard allowedRoles={['Admin', 'accounts', 'demo']} allowDadiFactory>
         <PageShell className="max-w-5xl!">
           <PageHeader eyebrow="Dispatch" title="Dispatch Entry" description="Record a customer shipment and its freight and loading details." />
           <form ref={formRef} onChange={entry.clearFieldError} onSubmit={event => entry.submit(event, [
@@ -638,7 +636,7 @@ setSalesAmount(0)
           }}>
             {masterError && <ReportReadFailure message="Could not load all entry options." onRetry={() => { setMasterError(false); void fetchMasters() }} />}
             {transporterError && <ReportReadFailure message="Could not load all transporters."
-              onRetry={() => { setTransporterError(false); void loadTransporters() }} />}
+              onRetry={() => { setTransporterError(false); setTransporterAttempt(value => value + 1) }} />}
             {entry.error && <p className="erp-entry-error" role="alert">{entry.error}</p>}
             <EntrySection title="Customer and invoice" summary={[customer, invoiceNumber].filter(Boolean).join(' / ')} initialOpen>
               <FormField label="Date"><input type="date" value={date} onChange={event => setDate(event.target.value)} /></FormField>
@@ -677,8 +675,19 @@ setSalesAmount(0)
 
             <EntrySection title="Transport and freight" summary={[vehicleNo, transporterName].filter(Boolean).join(' / ')}>
               <FormField label="Vehicle number"><input value={vehicleNo} onChange={event => setVehicleNo(event.target.value)} /></FormField>
-              <FormField label="Transporter name"><input list="transporter-list" value={transporterName} onChange={event => setTransporterName(event.target.value)} /></FormField>
-              <datalist id="transporter-list">{transporters.map(item => <option key={item.id} value={item.transporter_name} />)}</datalist>
+              <FormField label="Transporter name">
+                <select value={newTransporter ? 'new' : transporterName ? `saved:${transporterName}` : ''} onChange={event => {
+                  const selection = event.target.value
+                  setNewTransporter(selection === 'new')
+                  setTransporterName(selection.startsWith('saved:') ? selection.slice('saved:'.length) : '')
+                }}>
+                  <option value="">{transporterLoadedAttempt === transporterAttempt ? 'Select a transporter' : 'Loading saved transporters…'}</option>
+                  <option value="new">Enter a new transporter</option>
+                  {transporters.map(name => <option key={name} value={`saved:${name}`}>{name}</option>)}
+                </select>
+              </FormField>
+              {newTransporter && <FormField label="New transporter name"><input value={transporterName}
+                onChange={event => setTransporterName(event.target.value)} /></FormField>}
               <FormField label="LR number"><input value={lrNumber} onChange={event => setLrNumber(event.target.value)} /></FormField>
               <FormField label="LR freight (₹)"><input type="number" value={lrFreight} onChange={event => setLrFreight(event.target.value)} /></FormField>
               <FormField label="Freight type"><select value={freightType} onChange={event => setFreightType(event.target.value)}>
@@ -704,6 +713,5 @@ setSalesAmount(0)
             <EntryActions label="Save Dispatch" amount={formatCurrency(salesAmount)} summaryId="dispatch-summary" saving={entry.saving} />
           </form>
         </PageShell>
-      </RoleGuard>
     )
   }
