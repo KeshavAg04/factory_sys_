@@ -57,6 +57,21 @@ export default function RecentDispatchPage() {
   const [editData,setEditData] =
     useState<any>({})
 
+  const [savingEdit, setSavingEdit] = useState(false)
+  const originalEntry = entries.find(entry => entry.id === editingId)
+  const quantityChanged = originalEntry && editData.quantity !== originalEntry.quantity
+  const salesChanged = quantityChanged || (originalEntry && editData.sales_rate !== originalEntry.sales_rate)
+  const freightChanged = quantityChanged || (originalEntry && editData.freight_pmt !== originalEntry.freight_pmt)
+  const salesAmount = salesChanged
+    ? Number(editData.quantity || 0) * Number(editData.sales_rate || 0)
+    : editData.sales_amount
+  const totalFreight = freightChanged
+    ? Number(editData.quantity || 0) * Number(editData.freight_pmt || 0)
+    : editData.total_freight
+  const storedFreightType = String(editData.freight_type ?? '').trim()
+  const freightType = storedFreightType.toLowerCase() === 'advance' ? 'Advance'
+    : storedFreightType.toLowerCase() === 'to be paid' ? 'To be Paid' : storedFreightType
+
   const [userFactory,setUserFactory] =
     useState('')
 
@@ -402,48 +417,8 @@ export default function RecentDispatchPage() {
 
   }
 
-  useEffect(()=>{
-
-    if(!editingId)
-    return
-    
-    const qty =
-    Number(
-    editData.quantity || 0
-    )
-    
-    const salesRate =
-    Number(
-    editData.sales_rate || 0
-    )
-    
-    const freightPMT =
-    Number(
-    editData.freight_pmt || 0
-    )
-    
-    setEditData(
-    (prev:any)=>({
-    
-    ...prev,
-    
-    sales_amount:
-    qty * salesRate,
-    
-    total_freight:
-    qty * freightPMT
-    
-    })
-    )
-    
-    },[
-    editingId,
-    editData.quantity,
-    editData.sales_rate,
-    editData.freight_pmt
-    ])
-
   async function saveEdit(){
+    if (savingEdit || !originalEntry) return
 
     if(
       userFactory &&
@@ -458,67 +433,33 @@ export default function RecentDispatchPage() {
 
     }
 
-    const {
-      id,
-      created_at,
-      ...updateData
-    } = editData
-  
-    let query =
-      supabase
-      .from(
-        'dispatch_entries'
-      )
-      .update({
-
-        ...updateData,
-        
-        sales_amount:
-        Number(editData.quantity || 0) *
-        Number(editData.sales_rate || 0),
-        
-        total_freight:
-        Number(editData.quantity || 0) *
-        Number(editData.freight_pmt || 0)
-        
-        })
-      .eq(
-        'id',
-        editingId
-      )
-
-    if(userFactory){
-
-      query =
-        query.eq(
-          'factory',
-          userFactory
-        )
-
-    }
-
-    const {error} =
-      await query
-  
-    if(error){
-  
-      console.log(error)
-  
-      toast.error(
-        'Update failed'
-      )
-  
-      return
-  
-    }
-  
-    toast.success(
-      'Dispatch updated'
+    const updates = Object.fromEntries(
+      Object.entries(editData).filter(([field, value]) => value !== originalEntry[field])
     )
-  
-    setEditingId(null)
-  
-    fetchEntries()
+    if (salesChanged) updates.sales_amount = salesAmount
+    if (freightChanged) updates.total_freight = totalFreight
+    if (Object.keys(updates).length === 0) {
+      setEditingId(null)
+      return
+    }
+
+    setSavingEdit(true)
+    try {
+      let query = supabase.from('dispatch_entries').update(updates).eq('id', originalEntry.id)
+      if (userFactory) query = query.eq('factory', userFactory)
+      const { data, error } = await query.select('id').maybeSingle()
+      if (error || !data) {
+        toast.error(error?.message || 'This dispatch entry could not be updated. Check your factory access.')
+        return
+      }
+      toast.success('Dispatch updated')
+      setEditingId(null)
+      void fetchEntries()
+    } catch {
+      toast.error('Update failed. Check your connection and try again.')
+    } finally {
+      setSavingEdit(false)
+    }
   
   }
 
@@ -1223,7 +1164,7 @@ Sales Amount
 
 <input
 readOnly
-value={editData.sales_amount || ''}
+value={salesAmount ?? ''}
 className="border rounded-xl p-3 w-full bg-slate-100"
 />
 
@@ -1319,10 +1260,11 @@ Freight Details
 <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
 <div>
 
-<label>Freight Type</label>
+<label htmlFor="edit-dispatch-freight-type">Freight Type</label>
 
 <select
-value={editData.freight_type || ''}
+id="edit-dispatch-freight-type"
+value={freightType}
 onChange={e=>
 setEditData({
 ...editData,
@@ -1332,13 +1274,11 @@ freight_type:e.target.value
 className="border rounded-xl p-3 w-full"
 >
 
-<option value="Advance">
-Advance
-</option>
-
-<option value="To Be Paid">
-To Be Paid
-</option>
+<option value="" disabled>Select freight type</option>
+{freightType && freightType !== 'Advance' && freightType !== 'To be Paid' &&
+  <option value={freightType}>{freightType}</option>}
+<option value="Advance">Advance</option>
+<option value="To be Paid">To be Paid</option>
 
 </select>
 
@@ -1383,7 +1323,7 @@ className="border rounded-xl p-3 w-full"
 
 <input
 readOnly
-value={editData.total_freight || ''}
+value={totalFreight ?? ''}
 className="border rounded-xl p-3 w-full bg-slate-100"
 />
 
@@ -1478,15 +1418,17 @@ className="border rounded-xl p-3 w-full"
 
                 <button
                   onClick={saveEdit}
+                  disabled={savingEdit}
                   className="erp-btn-primary"
                 >
-                  Save
+                  {savingEdit ? 'Saving…' : 'Save'}
                 </button>
 
                 <button
                   onClick={()=>
                     setEditingId(null)
                   }
+                  disabled={savingEdit}
                   className="bg-slate-200 px-5 py-3 rounded-2xl"
                 >
                   Cancel
