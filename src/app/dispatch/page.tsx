@@ -68,7 +68,6 @@ useState(0)
     
     const [transporterName,setTransporterName] =
     useState('')
-    const [newTransporter, setNewTransporter] = useState(false)
     
     const [lrNumber,setLrNumber] =
     useState('')
@@ -462,6 +461,8 @@ useState(0)
         }
         
         }
+    const typedName = transporterName.trim()
+    const savedName = transporters.find(name => name.toLowerCase() === typedName.toLowerCase())
     const payload = {
 
       dispatch_date:date,
@@ -473,8 +474,7 @@ useState(0)
       invoice_number:
       invoiceNumber,
       
-      transporter_name:
-      transporterName,
+      transporter_name: savedName ?? typedName,
       
       bag_type:bagType,
       
@@ -541,7 +541,7 @@ loadingRate || 90
       
       }
 
-      if(transporterName){
+      if(payload.transporter_name){
 
         await supabase
         .from(
@@ -549,8 +549,7 @@ loadingRate || 90
         )
         .upsert(
         {
-        transporter_name:
-        transporterName,
+        transporter_name: payload.transporter_name,
         factory:
         userFactory || factory || null
         },
@@ -611,7 +610,8 @@ setSalesAmount(0)
   
       setStock(undefined)
 
-      if (newTransporter && transporterName.trim()) {
+      setTransporterName('')
+      if (typedName && !savedName) {
         setTransporterAttempt(value => value + 1)
       }
   
@@ -676,18 +676,12 @@ setSalesAmount(0)
             <EntrySection title="Transport and freight" summary={[vehicleNo, transporterName].filter(Boolean).join(' / ')}>
               <FormField label="Vehicle number"><input value={vehicleNo} onChange={event => setVehicleNo(event.target.value)} /></FormField>
               <FormField label="Transporter name">
-                <select value={newTransporter ? 'new' : transporterName ? `saved:${transporterName}` : ''} onChange={event => {
-                  const selection = event.target.value
-                  setNewTransporter(selection === 'new')
-                  setTransporterName(selection.startsWith('saved:') ? selection.slice('saved:'.length) : '')
-                }}>
-                  <option value="">{transporterLoadedAttempt === transporterAttempt ? 'Select a transporter' : 'Loading saved transporters…'}</option>
-                  <option value="new">Enter a new transporter</option>
-                  {transporters.map(name => <option key={name} value={`saved:${name}`}>{name}</option>)}
-                </select>
+                <input list="transporters" name="transporterName" value={transporterName}
+                  placeholder="Type a new name or select one"
+                  aria-busy={transporterLoadedAttempt !== transporterAttempt}
+                  onChange={event => setTransporterName(event.target.value)} />
               </FormField>
-              {newTransporter && <FormField label="New transporter name"><input value={transporterName}
-                onChange={event => setTransporterName(event.target.value)} /></FormField>}
+              <datalist id="transporters">{transporters.map(name => <option key={name} value={name} />)}</datalist>
               <FormField label="LR number"><input value={lrNumber} onChange={event => setLrNumber(event.target.value)} /></FormField>
               <FormField label="LR freight (₹)"><input type="number" value={lrFreight} onChange={event => setLrFreight(event.target.value)} /></FormField>
               <FormField label="Freight type"><select value={freightType} onChange={event => setFreightType(event.target.value)}>
