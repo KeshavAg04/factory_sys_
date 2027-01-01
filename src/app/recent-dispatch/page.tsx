@@ -435,6 +435,10 @@ export default function RecentDispatchPage() {
 
     }
 
+    if (editData.lr_transport != null && !('lr_transport' in originalEntry)) {
+      toast.error('LR Transport needs the database update. Apply 09_dispatch_lr_transport.sql and reload.')
+      return
+    }
     if (editData.lr_transport != null && (!editData.lr_transport.trim() || !editData.transporter_name?.trim())) {
       toast.error('Enter both the vehicle sender and LR Transport.')
       return
@@ -1200,7 +1204,10 @@ Transport Details
   {transporters.map(t => <option key={t.transporter_name} value={t.transporter_name} />)}
 </datalist>
 <LRTransport value={editData.lr_transport ?? null}
-  onChange={lr_transport => setEditData({...editData, lr_transport})} />
+  missingColumn={originalEntry != null && !('lr_transport' in originalEntry)}
+  onChange={name => setEditData({...editData,
+    lr_transport: name === null && originalEntry?.lr_transport === undefined ? undefined : name
+  })} />
 
 <div>
 

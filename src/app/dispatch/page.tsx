@@ -128,6 +128,7 @@ useState(0)
   const entry = useEntrySubmission(formRef)
   const [masterError, setMasterError] = useState(false)
   const [transporterError, setTransporterError] = useState(false)
+  const [missingLRColumn, setMissingLRColumn] = useState(false)
 
   useEffect(()=>{
 
@@ -141,17 +142,28 @@ useState(0)
 
   useEffect(() => {
     let active = true
+    function readHistory(includeLR: boolean) {
+      return readComplete(() => {
+        const table = supabase.from('dispatch_entries')
+        const query = (includeLR
+          ? table.select('id,transporter_name,lr_transport,factory', { count: 'exact' })
+          : table.select('id,transporter_name,factory', { count: 'exact' })).order('id')
+        return userFactory ? query.eq('factory', userFactory) : query
+      }, row => row.id)
+    }
     async function loadTransporters() {
-      const [master, history] = await Promise.all([
+      const [master, initialHistory] = await Promise.all([
         readComplete(() => supabase.from('transporter_master')
           .select('id,transporter_name,factory', { count: 'exact' }).order('id'), row => row.id),
-        readComplete(() => {
-          const query = supabase.from('dispatch_entries')
-            .select('id,transporter_name,lr_transport,factory', { count: 'exact' }).order('id')
-          return userFactory ? query.eq('factory', userFactory) : query
-        }, row => row.id),
+        readHistory(true),
       ])
       if (!active) return
+
+      const cause = initialHistory.error?.cause as { code?: string; message?: string } | undefined
+      const missingLR = cause?.code === '42703' && Boolean(cause.message?.includes('lr_transport'))
+      const history = missingLR ? await readHistory(false) : initialHistory
+      if (!active) return
+      setMissingLRColumn(missingLR)
 
       const names = new Map<string, string>()
       for (const row of [...(master.data ?? []), ...(history.data ?? [])]) {
@@ -398,6 +410,11 @@ useState(0)
 
       e.preventDefault()
 
+    }
+
+    if (missingLRColumn && lrTransport !== null) {
+      entry.showError('LR Transport needs the database update. Apply 09_dispatch_lr_transport.sql and reload.', ['lrTransport'])
+      return
     }
 
     if(
@@ -693,7 +710,7 @@ setSalesAmount(0)
                   onChange={event => setTransporterName(event.target.value)} />
               </FormField>
               <datalist id="transporters">{transporters.map(name => <option key={name} value={name} />)}</datalist>
-              <LRTransport value={lrTransport} onChange={setLrTransport} />
+              <LRTransport value={lrTransport} onChange={setLrTransport} missingColumn={missingLRColumn} />
               <FormField label="LR number"><input value={lrNumber} onChange={event => setLrNumber(event.target.value)} /></FormField>
               <FormField label="LR freight (₹)"><input type="number" value={lrFreight} onChange={event => setLrFreight(event.target.value)} /></FormField>
               <FormField label="Freight type"><select value={freightType} onChange={event => setFreightType(event.target.value)}>
