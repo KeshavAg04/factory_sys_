@@ -21,6 +21,7 @@ export type DispatchRow = {
   invoice_number?: string | null
   sales_amount?: number | string | null
   transporter_name?: string | null
+  lr_transport?: string | null
   total_freight?: number | string | null
   vasuli?: number | string | null
   loading_amount?: number | string | null

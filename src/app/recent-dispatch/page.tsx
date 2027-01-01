@@ -1,4 +1,5 @@
 'use client'
+import { LRTransport } from '@/components/lr-transport'
 import { readComplete } from '@/lib/complete-read'
 
 import { RecordResults } from '@/components/record-results'
@@ -304,6 +305,7 @@ export default function RecentDispatchPage() {
           
           ||
           
+          entry.lr_transport?.toLowerCase().includes(searchValue) ||
           entry.transporter_name
           ?.toLowerCase()
           .includes(searchValue)
@@ -433,9 +435,16 @@ export default function RecentDispatchPage() {
 
     }
 
+    if (editData.lr_transport != null && (!editData.lr_transport.trim() || !editData.transporter_name?.trim())) {
+      toast.error('Enter both the vehicle sender and LR Transport.')
+      return
+    }
+
     const updates = Object.fromEntries(
       Object.entries(editData).filter(([field, value]) => value !== originalEntry[field])
     )
+    if (typeof updates.lr_transport === 'string') updates.lr_transport = updates.lr_transport.trim()
+    if (typeof updates.transporter_name === 'string') updates.transporter_name = updates.transporter_name.trim()
     if (salesChanged) updates.sales_amount = salesAmount
     if (freightChanged) updates.total_freight = totalFreight
     if (Object.keys(updates).length === 0) {
@@ -626,8 +635,9 @@ Sales Amount
                 </th>
 
                 <th className="p-4 text-left">
-Transporter
+Transporter name
 </th>
+<th className="p-4 text-left">LR Transport</th>
 
 <th className="p-4 text-left">
 LR No
@@ -738,6 +748,7 @@ Vasuli
                       <td className="p-4">
 {entry.transporter_name}
 </td>
+<td className="p-4">{entry.lr_transport || '—'}</td>
 
 <td className="p-4">
 {entry.lr_number}
@@ -1181,39 +1192,15 @@ Transport Details
 </h3>
 
 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-<div>
-
-<label className="text-sm text-slate-500">
-Transporter
-</label>
-
-<select
-value={editData.transporter_name || ''}
-onChange={e=>
-setEditData({
-...editData,
-transporter_name:e.target.value
-})
-}
-className="border rounded-xl p-3 w-full"
->
-
-{transporters.map((t:any)=>
-
-<option
-key={t.transporter_name}
-value={t.transporter_name}
->
-
-{t.transporter_name}
-
-</option>
-
-)}
-
-</select>
-
-</div>
+<FormField label="Transporter name (vehicle sender)">
+  <input list="transporters" value={editData.transporter_name || ''}
+    onChange={e => setEditData({...editData, transporter_name: e.target.value})} />
+</FormField>
+<datalist id="transporters">
+  {transporters.map(t => <option key={t.transporter_name} value={t.transporter_name} />)}
+</datalist>
+<LRTransport value={editData.lr_transport ?? null}
+  onChange={lr_transport => setEditData({...editData, lr_transport})} />
 
 <div>
 

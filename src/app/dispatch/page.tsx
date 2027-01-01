@@ -1,4 +1,5 @@
 'use client'
+import { LRTransport } from '@/components/lr-transport'
 import { readComplete } from '@/lib/complete-read'
 import { ReportReadFailure } from '@/components/report-controls'
 
@@ -69,6 +70,7 @@ useState(0)
     const [transporterName,setTransporterName] =
     useState('')
     
+    const [lrTransport, setLrTransport] = useState<string | null>(null)
     const [lrNumber,setLrNumber] =
     useState('')
     
@@ -145,8 +147,7 @@ useState(0)
           .select('id,transporter_name,factory', { count: 'exact' }).order('id'), row => row.id),
         readComplete(() => {
           const query = supabase.from('dispatch_entries')
-            .select('id,transporter_name,factory', { count: 'exact' })
-            .not('transporter_name', 'is', null).order('id')
+            .select('id,transporter_name,lr_transport,factory', { count: 'exact' }).order('id')
           return userFactory ? query.eq('factory', userFactory) : query
         }, row => row.id),
       ])
@@ -154,10 +155,11 @@ useState(0)
 
       const names = new Map<string, string>()
       for (const row of [...(master.data ?? []), ...(history.data ?? [])]) {
-        const name = row.transporter_name?.trim()
-        if (!name || !isVisibleForDemoMode(row, role)) continue
-        const key = name.toLowerCase()
-        if (!names.has(key)) names.set(key, name)
+        if (!isVisibleForDemoMode(row, role)) continue
+        for (const raw of [row.transporter_name, 'lr_transport' in row ? row.lr_transport : null]) {
+          const name = typeof raw === 'string' ? raw.trim() : ''
+          if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name)
+        }
       }
       setTransporters([...names.values()].sort((left, right) => left.localeCompare(right, 'en-IN')))
       setTransporterError(Boolean(master.error || history.error))
@@ -463,6 +465,8 @@ useState(0)
         }
     const typedName = transporterName.trim()
     const savedName = transporters.find(name => name.toLowerCase() === typedName.toLowerCase())
+    const lrName = lrTransport?.trim()
+    const savedLR = transporters.find(name => name.toLowerCase() === lrName?.toLowerCase())
     const payload = {
 
       dispatch_date:date,
@@ -475,6 +479,7 @@ useState(0)
       invoiceNumber,
       
       transporter_name: savedName ?? typedName,
+      ...(lrName ? { lr_transport: savedLR ?? lrName } : {}),
       
       bag_type:bagType,
       
@@ -611,7 +616,9 @@ setSalesAmount(0)
       setStock(undefined)
 
       setTransporterName('')
-      if (typedName && !savedName) {
+      setLrTransport(null)
+      setLrNumber('')
+      if ((typedName && !savedName) || (lrName && !savedLR)) {
         setTransporterAttempt(value => value + 1)
       }
   
@@ -623,6 +630,10 @@ setSalesAmount(0)
         <PageShell className="max-w-5xl!">
           <PageHeader eyebrow="Dispatch" title="Dispatch Entry" description="Record a customer shipment and its freight and loading details." />
           <form ref={formRef} onChange={entry.clearFieldError} onSubmit={event => entry.submit(event, [
+            ...(lrTransport !== null ? [
+              { name: "transporterName", label: "Transporter name", value: transporterName.trim() },
+              { name: "lrTransport", label: "LR Transport", value: lrTransport.trim() },
+            ] : []),
             { name: "factory", label: "Factory", value: factory },
             { name: "customer", label: "Customer name", value: customer },
             { name: "bagType", label: "Bag type", value: bagType },
@@ -675,13 +686,14 @@ setSalesAmount(0)
 
             <EntrySection title="Transport and freight" summary={[vehicleNo, transporterName].filter(Boolean).join(' / ')}>
               <FormField label="Vehicle number"><input value={vehicleNo} onChange={event => setVehicleNo(event.target.value)} /></FormField>
-              <FormField label="Transporter name">
+              <FormField label="Transporter name (vehicle sender)">
                 <input list="transporters" name="transporterName" value={transporterName}
                   placeholder="Type a new name or select one"
                   aria-busy={transporterLoadedAttempt !== transporterAttempt}
                   onChange={event => setTransporterName(event.target.value)} />
               </FormField>
               <datalist id="transporters">{transporters.map(name => <option key={name} value={name} />)}</datalist>
+              <LRTransport value={lrTransport} onChange={setLrTransport} />
               <FormField label="LR number"><input value={lrNumber} onChange={event => setLrNumber(event.target.value)} /></FormField>
               <FormField label="LR freight (₹)"><input type="number" value={lrFreight} onChange={event => setLrFreight(event.target.value)} /></FormField>
               <FormField label="Freight type"><select value={freightType} onChange={event => setFreightType(event.target.value)}>

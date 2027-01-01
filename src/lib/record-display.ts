@@ -31,7 +31,7 @@ export function dispatchRecord(row: Row) {
     primary: [['Quantity', formatMT(Number(row.quantity || 0))], ['Bags dispatched', bags(row.dispatch_bags)], ['Sales', money(row.sales_amount)]] as [string, string][],
     details: [
       ['Bag name', label(row.bag_name)], ['Bag type', label(row.bag_type)], ['Mesh', label(row.mesh)],
-      ['Sales rate', money(row.sales_rate)], ['Transporter', label(row.transporter_name)], ['Vehicle', label(row.vehicle_no)],
+      ['Sales rate', money(row.sales_rate)], ['Transporter name', label(row.transporter_name)], ['LR Transport', label(row.lr_transport)], ['Vehicle', label(row.vehicle_no)],
       ['LR number', label(row.lr_number)], ['Freight type', label(row.freight_type)], ['LR freight', money(row.lr_freight)],
       ['Freight per MT', money(row.freight_pmt)], ['Total freight', money(row.total_freight)],
       ['Loading amount', money(row.loading_amount)], ['Loading status', row.loading_pending ? 'Pending' : 'Cleared'],

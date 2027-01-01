@@ -700,7 +700,8 @@ Sales Amount
 Dispatch Bags
 </th>
 
-<th className='p-4'>Transporter</th>
+<th className='p-4'>Transporter name</th>
+<th className='p-4'>LR Transport</th>
 <th className='p-4'>Vehicle</th>
 
 <th className='p-4'>LR No</th>
@@ -735,7 +736,7 @@ return (
 <Fragment key={fy.key}>
 
 <tr className='bg-slate-200'>
-<td colSpan={23} className='p-4'>
+<td colSpan={24} className='p-4'>
 <button
 onClick={()=>
 setExpandedFinancialYears(
@@ -759,7 +760,7 @@ fy.months.map(
 <Fragment key={month.key}>
 
 <tr className='bg-slate-50'>
-<td colSpan={23} className='p-4 font-semibold text-slate-700'>
+<td colSpan={24} className='p-4 font-semibold text-slate-700'>
 {month.label}
 </td>
 </tr>
@@ -817,6 +818,7 @@ key={e.id || index}
 <td className='p-4'>
 {e.transporter_name}
 </td>
+<td className='p-4'>{e.lr_transport || '—'}</td>
 
 <td className='p-4'>
 {e.vehicle_no}
